@@ -73,6 +73,7 @@ class SupabasePublisher:
         rows = []
         for stock in stocks:
             position = stock.get("position") or [0, 0]
+            metrics = stock.get("metrics") or {}
             rows.append({
                 "symbol": stock["code"], "name": stock["name"],
                 "industry": stock.get("industry") or "未分类",
@@ -81,6 +82,16 @@ class SupabasePublisher:
                 "price": stock.get("price"), "change_percent": stock.get("change"),
                 "position_min": position[0], "position_max": position[1],
                 "excluded": bool(stock.get("flags")), "detail": stock,
+                "quality": stock.get("quality"), "growth": stock.get("growth"),
+                "valuation": stock.get("valuation"), "trend": stock.get("trend"),
+                "risk": stock.get("risk"), "liquidity": stock.get("liquidity"),
+                "pe": stock.get("pe"), "pb": stock.get("pb"), "roe": metrics.get("roe"),
+                "gross_margin": metrics.get("grossMargin"),
+                "revenue_growth": metrics.get("revenueGrowth"), "profit_growth": metrics.get("profitGrowth"),
+                "cashflow_per_share": metrics.get("cashflowPerShare"), "return_1y": metrics.get("return1y"),
+                "ma20_ratio": metrics.get("ma20Ratio"), "ma60_ratio": metrics.get("ma60Ratio"),
+                "max_drawdown": metrics.get("maxDrawdown"), "volatility": metrics.get("volatility"),
+                "average_amount_20": metrics.get("averageAmount20"),
                 "trade_date": trade_date, "updated_at": updated_at,
                 "model_version": payload["modelVersion"],
             })

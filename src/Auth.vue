@@ -7,6 +7,7 @@ export default {
     return {
       isLogin: true,
       formData: {
+        displayName: '',
         email: '',
         password: '',
         confirmPassword: ''
@@ -38,7 +39,8 @@ export default {
           console.log('尝试注册:', this.formData.email)
           result = await supabase.auth.signUp({
             email: this.formData.email,
-            password: this.formData.password
+            password: this.formData.password,
+            options: { data: { display_name: this.formData.displayName.trim() || this.formData.email.split('@')[0] } }
           })
         }
         
@@ -64,6 +66,7 @@ export default {
       this.isLogin = !this.isLogin
       this.error = ''
       this.formData = {
+        displayName: '',
         email: '',
         password: '',
         confirmPassword: ''
@@ -83,6 +86,10 @@ export default {
       </div>
       
       <form @submit.prevent="handleSubmit">
+        <div v-if="!isLogin" class="form-group">
+          <label>显示名称</label>
+          <input v-model="formData.displayName" maxlength="30" placeholder="例如：张红星">
+        </div>
         <div class="form-group">
           <label>邮箱</label>
           <input 

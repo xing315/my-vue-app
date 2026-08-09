@@ -207,27 +207,33 @@ class BaoStockProvider:
 
     def history_many(self, symbols: Iterable[str], start: date, end: date,
                      delay: float = 0.08) -> Iterable[tuple[str, pd.DataFrame, str | None]]:
+        yield from self.history_groups(((start, symbols),), end, delay)
+
+    def history_groups(self, groups: Iterable[tuple[date, Iterable[str]]], end: date,
+                       delay: float = 0.08) -> Iterable[tuple[str, pd.DataFrame, str | None]]:
+        """Fetch batches with different start dates in one BaoStock login session."""
         fields = "date,code,open,high,low,close,preclose,volume,amount,adjustflag,turn,tradestatus,pctChg,peTTM,pbMRQ,isST"
         with self.session() as bs:
-            for symbol in symbols:
-                try:
-                    rs = bs.query_history_k_data_plus(
-                        self.exchange_code(symbol), fields,
-                        start_date=start.isoformat(), end_date=end.isoformat(),
-                        frequency="d", adjustflag="2")  # forward-adjusted
-                    if rs.error_code != "0":
-                        yield symbol, pd.DataFrame(), rs.error_msg
-                        continue
-                    rows = []
-                    while rs.error_code == "0" and rs.next():
-                        rows.append(rs.get_row_data())
-                    frame = pd.DataFrame(rows, columns=rs.fields)
-                    for col in ["open","high","low","close","preclose","volume","amount","turn","pctChg","peTTM","pbMRQ"]:
-                        if col in frame: frame[col] = pd.to_numeric(frame[col], errors="coerce")
-                    yield symbol, frame, None
-                except Exception as exc:
-                    yield symbol, pd.DataFrame(), type(exc).__name__
-                time.sleep(delay)
+            for start, symbols in groups:
+                for symbol in symbols:
+                    try:
+                        rs = bs.query_history_k_data_plus(
+                            self.exchange_code(symbol), fields,
+                            start_date=start.isoformat(), end_date=end.isoformat(),
+                            frequency="d", adjustflag="2")  # forward-adjusted
+                        if rs.error_code != "0":
+                            yield symbol, pd.DataFrame(), rs.error_msg
+                            continue
+                        rows = []
+                        while rs.error_code == "0" and rs.next():
+                            rows.append(rs.get_row_data())
+                        frame = pd.DataFrame(rows, columns=rs.fields)
+                        for col in ["open","high","low","close","preclose","volume","amount","turn","pctChg","peTTM","pbMRQ"]:
+                            if col in frame: frame[col] = pd.to_numeric(frame[col], errors="coerce")
+                        yield symbol, frame, None
+                    except Exception as exc:
+                        yield symbol, pd.DataFrame(), type(exc).__name__
+                    time.sleep(delay)
 
     def universe(self, day: date | None = None) -> pd.DataFrame:
         """Fallback universe when public realtime quote endpoints are unavailable."""

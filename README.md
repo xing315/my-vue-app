@@ -17,9 +17,12 @@ supabase db push
 
 ```sh
 npm run quant:sync     # 首次下载全市场数据并生成评分，耗时较长
-npm run quant:server   # 终端 1：启动分析 API
-npm run dev            # 终端 2：启动网站
+npm run dev            # 同时启动分析 API 与网站
 ```
+
+`npm run dev` 会先检查 `127.0.0.1:8000/health`：API 未运行时自动启动，退出 Vite 时一并关闭；
+如果 API 已由其他终端启动，则直接复用，不会重复占用 8000 端口。只调试前端时可运行
+`npm run dev:web`，但此时需要自行保证量化 API 已启动。
 
 页面只有在真实快照生成成功后才会移除 `DEMO` 标记。
 

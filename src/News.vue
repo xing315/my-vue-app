@@ -13,7 +13,7 @@ export default {
   }},
   computed:{
     tabs(){return ['全部','我的自选','持仓相关','宏观','行业',...new Set(this.news.map(n=>n.category).filter(c=>!['宏观'].includes(c)))]},
-    filtered(){const q=this.query.trim().toLowerCase();return this.news.filter(n=>{const related=n.relatedSymbols||[];const inView=this.tab==='全部'||(this.tab==='我的自选'&&related.some(c=>this.watchlist.includes(c)))||(this.tab==='持仓相关'&&related.some(c=>this.holdings.some(h=>h.code===c)))||(this.tab==='行业'&&n.category!=='宏观'&&related.length)||(n.category===this.tab);return inView&&(!q||`${n.title} ${n.summary}`.toLowerCase().includes(q))})},
+    filtered(){const q=this.query.trim().toLowerCase();return this.news.filter(n=>{const related=n.relatedSymbols||[];const inView=this.tab==='全部'||(this.tab==='我的自选'&&related.some(c=>this.watchlist.includes(c)))||(this.tab==='持仓相关'&&related.some(c=>this.holdings.some(h=>h.code===c)))||(this.tab==='行业'&&n.category!=='宏观'&&n.category!=='市场')||(n.category===this.tab);return inView&&(!q||`${n.title} ${n.summary}`.toLowerCase().includes(q))})},
     breadth(){return Number(this.market?.breadth??0)},
     sentiment(){if(!this.market)return '数据不足';return this.breadth>=60?'偏强':this.breadth>=45?'中性':'偏弱'}
   },

@@ -7,7 +7,7 @@ import html
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from .scoring import rating_for
 
@@ -52,6 +52,26 @@ def _tag_news(items: list[dict], symbols: set[str] | None = None) -> list[dict]:
         item["matchedBy"] = "股票代码或公司全称" if matches else None
     return items
 
+def _stock_news(symbols: set[str]) -> list[dict]:
+    """Fetch company-specific stories so personal watch/holding tabs are not dependent on wire-title matches."""
+    import akshare as ak
+    items: list[dict] = []
+    for symbol in sorted(symbols)[:20]:
+        try:
+            frame = ak.stock_news_em(symbol=symbol).head(8)
+            for index, row in enumerate(frame.to_dict("records")):
+                title = str(row.get("新闻标题") or row.get("标题") or "").strip()
+                if not title: continue
+                published = f"{row.get('发布时间') or row.get('日期') or ''} {row.get('文章来源') or ''}".strip()
+                items.append({"id": f"stock-{symbol}-{row.get('新闻链接') or title}-{index}", "title": title,
+                    "summary": str(row.get("新闻内容") or row.get("摘要") or "").strip()[:360],
+                    "publishedAt": published, "source": str(row.get("文章来源") or "东方财富个股资讯"),
+                    "url": str(row.get("新闻链接") or ""), "category": _news_category(title),
+                    "relatedSymbols": [symbol], "relevanceScore": 100, "matchedBy": "个股资讯源"})
+        except Exception:
+            continue
+    return items
+
 @app.get("/api/quant/news")
 def financial_news(symbols: str = ""):
     """Fetch real financial wires on every request; never return demo stories."""
@@ -73,9 +93,17 @@ def financial_news(symbols: str = ""):
                 items.append({"id": f"sina-{row.get('时间')}-{len(items)}", "title": text[:100],
                     "summary": text[100:], "publishedAt": str(row.get("时间") or ""), "source": source,
                     "url": "https://finance.sina.com.cn/7x24/", "category": _news_category(text)})
-    if not items: raise HTTPException(status_code=503, detail="实时财经新闻源暂时不可用")
     wanted = {value for value in symbols.split(",") if re.fullmatch(r"[036]\d{5}", value)}
-    return {"mode":"live","fetchedAt":_now(),"source":source,"items":_tag_news(items, wanted or None)}
+    company_items = _stock_news(wanted) if wanted else []
+    tagged = _tag_news(items, wanted or None)
+    merged, seen = [], set()
+    for item in company_items + tagged:
+        key = item.get("url") or item.get("title")
+        if key and key not in seen:
+            seen.add(key); merged.append(item)
+    if not merged: raise HTTPException(status_code=503, detail="实时财经新闻源暂时不可用")
+    sources = "+".join(filter(None, ["东方财富个股资讯" if company_items else "", source]))
+    return {"mode":"live","fetchedAt":_now(),"source":sources,"items":merged[:180]}
 
 @app.get("/api/quant/dashboard")
 def dashboard():
@@ -95,6 +123,37 @@ def dashboard():
         payload.setdefault("sources", []).append({"name":"AKShare盘中行情","state":"offline","detail":type(exc).__name__})
     for stock in payload.get("stocks", []): stock["rating"] = rating_for(int(stock["score"]))
     return payload
+
+@app.get("/api/quant/screener")
+def screener(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100),
+             sort_field: str = "score", sort_direction: str = "desc", industries: str = "",
+             boards: str = "", symbols: str = "", include_excluded: bool = False, query: str = "",
+             ranges: str = "{}"):
+    """Filter the audited after-close snapshot with deterministic pagination."""
+    from .screener import screen_stocks
+    snapshot = DATA_ROOT / "latest-dashboard.json"
+    if not snapshot.exists():
+        raise HTTPException(status_code=503, detail="尚未生成盘后评分快照")
+    payload = json.loads(snapshot.read_text(encoding="utf-8"))
+    try:
+        parsed = json.loads(ranges)
+        if not isinstance(parsed, dict):
+            raise ValueError("ranges 必须是对象")
+        normalized = {}
+        for field, bounds in parsed.items():
+            if not isinstance(bounds, list) or len(bounds) != 2:
+                raise ValueError(f"{field} 范围格式错误")
+            normalized[field] = tuple(None if value in (None, "") else float(value) for value in bounds)
+        items, total = screen_stocks(payload.get("stocks", []), ranges=normalized,
+            industries={v for v in industries.split(",") if v} or None,
+            boards={v for v in boards.split(",") if v} or None,
+            symbols={v for v in symbols.split(",") if v} if symbols else None,
+            include_excluded=include_excluded, query=query, sort_field=sort_field,
+            sort_direction=sort_direction, page=page, page_size=page_size)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"items": items, "total": total, "page": page, "pageSize": page_size,
+            "tradeDate": str(payload.get("updatedAt", ""))[:10], "modelVersion": payload.get("modelVersion")}
 
 def _number(value):
     """Return JSON-safe numeric values from pandas/numpy scalars."""

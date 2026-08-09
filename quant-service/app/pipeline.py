@@ -34,6 +34,26 @@ def finite(value, default=None):
         return number if np.isfinite(number) else default
     except (TypeError, ValueError): return default
 
+def error_detail(exc: Exception) -> str:
+    """Keep fallback logs actionable without dumping a multi-page traceback."""
+    message = " ".join(str(exc).split())
+    return f"{type(exc).__name__}: {message[:240]}" if message else type(exc).__name__
+
+def cached_financial(raw: Path, report_day: str) -> tuple[pd.DataFrame, str] | None:
+    """Reuse an already collected reporting period instead of refetching 5k stocks."""
+    data_path = raw / "financial.parquet"
+    meta_path = raw / "collection-meta.json"
+    if not data_path.exists() or not meta_path.exists(): return None
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        if str(meta.get("reportDate")) != str(report_day): return None
+        frame = pd.read_parquet(data_path)
+        if frame.empty: return None
+        source = str(meta.get("financialSource") or "local-cache").split(" (cached)", 1)[0]
+        return frame, source
+    except (OSError, ValueError, TypeError):
+        return None
+
 def reasons(row) -> tuple[str, str]:
     positives, risks = [], []
     if row.quality_n >= .7: positives.append("盈利质量位于全市场较高分位")
@@ -71,24 +91,32 @@ def collect(data_root: Path, limit: int | None = None) -> Path:
     raw = data_root / "raw"; history_dir = raw / "history"
     raw.mkdir(parents=True, exist_ok=True); history_dir.mkdir(parents=True, exist_ok=True)
     ak = AkshareProvider(); provider = BaoStockProvider()
+    # Eastmoney's unofficial push2 endpoint frequently resets connections.
+    # Use the stable Sina market snapshot first; Eastmoney remains a fallback.
     try:
-        spot = ak.spot(); spot_source = "AKShare"
+        spot = ak.spot_sina(); spot_source = "Sina"
     except Exception as exc:
-        print(f"东方财富行情不可用，切换新浪: {type(exc).__name__}", flush=True)
+        print(f"新浪行情不可用，切换东方财富: {error_detail(exc)}", flush=True)
         try:
-            spot = ak.spot_sina(); spot_source = "Sina"
-        except Exception as sina_exc:
-            print(f"新浪行情不可用，切换 BaoStock: {type(sina_exc).__name__}",flush=True)
+            spot = ak.spot(); spot_source = "AKShare-Eastmoney"
+        except Exception as eastmoney_exc:
+            print(f"东方财富行情不可用，切换 BaoStock: {error_detail(eastmoney_exc)}",flush=True)
             spot = provider.universe(); spot_source = "BaoStock"
     spot = spot[spot.code.str.match(r"^[036]\d{5}$")].drop_duplicates("code")
     if limit: spot = spot.head(limit)
     report_day = latest_expected_report_day(date.today())
-    try:
-        financial = ak.financial_report(report_day); financial_source = "AKShare"
-    except Exception as exc:
-        print(f"东方财富财务不可用，切换新浪: {type(exc).__name__}", flush=True)
-        financial = ak.financial_many_sina(spot.code.tolist(),date.today().year-3)
-        financial_source = "Sina" if not financial.empty else "unavailable"
+    financial_cache = cached_financial(raw, report_day)
+    if financial_cache:
+        financial, cached_source = financial_cache
+        financial_source = f"{cached_source} (cached)"
+        print(f"财务缓存命中: {report_day}，跳过重复拉取", flush=True)
+    else:
+        try:
+            financial = ak.financial_report(report_day); financial_source = "AKShare-Eastmoney"
+        except Exception as exc:
+            print(f"东方财富财务不可用，切换新浪: {error_detail(exc)}", flush=True)
+            financial = ak.financial_many_sina(spot.code.tolist(),date.today().year-3)
+            financial_source = "Sina" if not financial.empty else "unavailable"
     spot.to_parquet(raw / "spot.parquet", index=False)
     financial.to_parquet(raw / "financial.parquet", index=False)
     symbols = spot.code.tolist(); today=date.today()
@@ -157,7 +185,9 @@ def collect(data_root: Path, limit: int | None = None) -> Path:
     else:
         try:
             history_source = "BaoStock"
-            succeeded, failures = save_histories(grouped(provider.history_many), history_source)
+            # Different cache gaps may have different start dates, but BaoStock only
+            # needs one authenticated socket session for the whole incremental run.
+            succeeded, failures = save_histories(provider.history_groups(groups.items(), end), history_source)
         except Exception as exc:
             print(f"BaoStock 历史行情不可用，切换新浪: {type(exc).__name__}", flush=True)
             history_source = "Sina"

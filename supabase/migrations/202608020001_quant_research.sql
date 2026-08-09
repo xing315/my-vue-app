@@ -33,14 +33,29 @@ create table if not exists public.quant_daily_scores (
   primary key (trade_date, symbol, model_version)
 );
 
+create unique index if not exists quant_holdings_user_symbol_unique_idx
+  on public.quant_holdings (user_id, symbol);
+
 alter table public.quant_holdings enable row level security;
 alter table public.quant_watchlist enable row level security;
 alter table public.quant_daily_scores enable row level security;
 
+revoke all on table public.quant_holdings from anon;
+revoke all on table public.quant_watchlist from anon;
+grant select, insert, update, delete on table public.quant_holdings to authenticated;
+grant select, insert, update, delete on table public.quant_watchlist to authenticated;
+
+drop policy if exists "users manage own quant holdings" on public.quant_holdings;
 create policy "users manage own quant holdings" on public.quant_holdings
-  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+  for all to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+drop policy if exists "users manage own quant watchlist" on public.quant_watchlist;
 create policy "users manage own quant watchlist" on public.quant_watchlist
-  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+  for all to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+drop policy if exists "authenticated users read daily scores" on public.quant_daily_scores;
 create policy "authenticated users read daily scores" on public.quant_daily_scores
   for select to authenticated using (true);
 

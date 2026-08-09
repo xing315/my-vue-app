@@ -7,7 +7,8 @@
     "node": "^20.19.0 || >=22.12.0"
   },
   "scripts": {
-    "dev": "vite",
+    "dev": "sh ./scripts/dev.sh",
+    "dev:web": "vite",
     "quant:sync": "QUANT_REQUIRE_SUPABASE_PUBLISH=1 ./quant-service/run_pipeline.sh",
     "quant:db:init": "cd quant-service && .venv/bin/python -m app.pipeline db-init",
     "quant:deepseek:configure": "sh ./quant-service/configure_deepseek.sh",

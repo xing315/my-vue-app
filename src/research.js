@@ -4,6 +4,9 @@ export const localHoldings = () => {
   try { return JSON.parse(localStorage.getItem('quant-holdings') || '[]') } catch { return [] }
 }
 
+export const isMissingResearchTable = error =>
+  error?.code === 'PGRST205' || /schema cache|could not find the table/i.test(error?.message || '')
+
 export async function ensureDefaultAlertRules(user){
   if(!user)return
   const {count,error}=await supabase.from('quant_alert_rules').select('id',{count:'exact',head:true}).eq('user_id',user.id)
@@ -21,22 +24,27 @@ export async function loadResearchState(user) {
     supabase.from('quant_user_alerts').select('signal_id,read_at,created_at,signal:quant_signal_events(*)').order('created_at',{ascending:false}).limit(100),
     supabase.from('quant_saved_news').select('news_id,title,url,source,published_at,related_symbols,created_at').order('created_at',{ascending:false}),
   ])
-  const firstError=[watch,holdings].find(result=>result.error)?.error
+  const firstError=[watch,holdings].find(result=>result.error&&!isMissingResearchTable(result.error))?.error
   if(firstError) throw firstError
-  return {watchlist:(watch.data||[]).map(row=>row.symbol),holdings:(holdings.data||[]).map(row=>({...row,code:row.symbol,cost:Number(row.cost)})),
+  const cloudResearchAvailable=!isMissingResearchTable(watch.error)&&!isMissingResearchTable(holdings.error)
+  return {watchlist:(watch.data||[]).map(row=>row.symbol),
+    holdings:holdings.error?localHoldings():(holdings.data||[]).map(row=>({...row,code:row.symbol,cost:Number(row.cost)})),cloudResearchAvailable,
     alerts:alerts.error?[]:(alerts.data||[]).map(row=>({...row.signal,signalId:row.signal_id,readAt:row.read_at,inboxCreatedAt:row.created_at})),savedNews:saved.error?[]:(saved.data||[])}
 }
 
-export async function migrateLocalHoldings(user) {
+export async function migrateLocalHoldings(user, cloudHoldings=[], instruments=[]) {
   const local=localHoldings()
-  if(!user||!local.length||localStorage.getItem('quant-holdings-migrated')) return false
-  if(!confirm(`检测到本机保存的 ${local.length} 条持仓，是否同步到云端？本机备份会继续保留。`)) {
-    localStorage.setItem('quant-holdings-migrated','skipped'); return false
-  }
+  if(!user||!local.length)return cloudHoldings
+  const names=new Map(instruments.map(stock=>[stock.code,stock.name]))
   const rows=local.filter(h=>/^[036]\d{5}$/.test(h.code)&&Number(h.cost)>0&&Number(h.shares)>0)
-    .map(h=>({user_id:user.id,symbol:h.code,name:h.name||h.code,cost:Number(h.cost),shares:Number(h.shares)}))
-  if(rows.length){const {error}=await supabase.from('quant_holdings').insert(rows);if(error)throw error}
-  localStorage.setItem('quant-holdings-migrated','done');return true
+    .map(h=>({...h,name:names.get(h.code)||h.name||h.code}))
+  const merged=[...cloudHoldings]
+  for(const holding of rows){
+    if(merged.some(item=>item.code===holding.code))continue
+    merged.push(await addCloudHolding(user,holding))
+  }
+  localStorage.setItem('quant-holdings',JSON.stringify(merged))
+  return merged
 }
 
 export async function toggleWatchlist(user, symbol, active) {
@@ -48,8 +56,11 @@ export async function toggleWatchlist(user, symbol, active) {
 
 export async function addCloudHolding(user, holding) {
   if(!user) throw new Error('请先登录后同步持仓')
-  const {data,error}=await supabase.from('quant_holdings').insert({user_id:user.id,symbol:holding.code,name:holding.name,
-    cost:holding.cost,shares:holding.shares}).select('id,symbol,name,cost,shares').single()
+  const {data:existing,error:lookupError}=await supabase.from('quant_holdings').select('id').eq('user_id',user.id).eq('symbol',holding.code).limit(1)
+  if(lookupError)throw lookupError
+  const payload={user_id:user.id,symbol:holding.code,name:holding.name,cost:holding.cost,shares:holding.shares,updated_at:new Date().toISOString()}
+  const query=existing?.[0]?.id?supabase.from('quant_holdings').update(payload).eq('id',existing[0].id):supabase.from('quant_holdings').insert(payload)
+  const {data,error}=await query.select('id,symbol,name,cost,shares').single()
   if(error)throw error;return {...data,code:data.symbol,cost:Number(data.cost)}
 }
 
