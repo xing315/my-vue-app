@@ -1,6 +1,7 @@
 <script>
 import { supabase } from './supabase.js'
 import { loadResearchState, migrateLocalHoldings, ensureDefaultAlertRules, toggleWatchlist, addCloudHolding, removeCloudHolding, markAlertRead } from './research.js'
+import BacktestSimulator from './components/BacktestSimulator.vue'
 
 const chartShardCache = new Map()
 
@@ -88,6 +89,7 @@ const DEMO = {
 }
 
 export default {
+  components: { BacktestSimulator },
   props: { user: Object },
   data: () => ({ data:null, loading:true, query:'', industry:'all', minScore:0, selected:null, selectedHolding:null, stockDetail:null, detailLoading:false, detailError:'', chartWindow:120, budget:100000, holdings:[], watchlist:[], alerts:[], researchError:'', cloudResearchAvailable:false,watchRisk:'all', form:{code:'',name:'',cost:'',shares:''}, holdingLookupField:'',holdingSuggestionIndex:0,lookupContext:'',lookupIndex:0,paperBook:{cash:100000,positions:[],operations:[],startedAt:''},tab:'cockpit', error:'', demo:false, coverageCount:0, brief:'',briefLoading:false,briefError:'',quotaRemaining:null,
     screen:emptyScreen(),screenGroups:SCREEN_GROUPS,columnOptions:COLUMN_OPTIONS,presets:PRESETS,activePreset:'',screenItems:[],screenTotal:0,screenPage:1,screenPageSize:50,screenLoading:false,screenError:'',screenTradeDate:'',filterOpen:false,savedScreens:[],selectedScreenId:'',saveError:'',screenTimer:null }),
@@ -146,6 +148,7 @@ export default {
   watch:{user(){this.loadPersonal();this.loadSavedScreens()}},
   methods: {
     valueScore(stock){return valueInvestmentScore(stock)},
+    scoreRowToStock(row){return {...row.detail,code:row.symbol,name:row.name,industry:row.industry,score:row.score,confidence:row.confidence,price:Number(row.price),change:Number(row.change_percent),position:[row.position_min,row.position_max],flags:row.excluded?(row.detail?.flags||['严格过滤']):(row.detail?.flags||[])}},
     openSearch(context){this.lookupContext=context;this.lookupIndex=0},
     chooseSearchStock(stock){if(this.lookupContext==='watch'){this.query='';if(!this.isWatched(stock.code))this.toggleWatch(stock)}else{this.screen.query=stock.code;this.screenPage=1;this.runScreener()}this.lookupContext=''},
     updatePaperPortfolio(){const key='quant-paper-value-v1',day=this.data?.updatedAt?.slice(0,10);try{this.paperBook=JSON.parse(localStorage.getItem(key)||'null')||this.paperBook}catch{}const buy=stock=>{const shares=Math.floor((this.paperBook.cash*.18/stock.price)/100)*100;if(!shares)return;this.paperBook.cash-=shares*stock.price;this.paperBook.positions.push({code:stock.code,name:stock.name,shares,entryPrice:stock.price,entryDate:day});this.paperBook.operations.unshift({date:day,action:'模拟买入',code:stock.code,name:stock.name,price:stock.price,shares,reason:`价值投资分 ${stock.valueScore}，质量、估值与安全边际进入前列`})};if(!this.paperBook.startedAt){this.paperBook.startedAt=day;this.dailyRecommendations.slice(0,5).forEach(buy)}else if(day&&this.paperBook.lastEvaluated!==day){const top20=new Set(this.dailyRecommendations.slice(0,20).map(s=>s.code));for(const position of [...this.paperBook.positions]){const stock=this.stocks.find(s=>s.code===position.code);if(!stock||!top20.has(position.code)||stock.flags?.length||valueInvestmentScore(stock)<45){const price=stock?.price||position.entryPrice;this.paperBook.cash+=price*position.shares;this.paperBook.operations.unshift({date:day,action:'模拟卖出',code:position.code,name:position.name,price,shares:position.shares,reason:stock?.flags?.length?'触发风险过滤':`价值投资分降至 ${stock?valueInvestmentScore(stock):'无数据'}，退出前20`});this.paperBook.positions=this.paperBook.positions.filter(p=>p.code!==position.code)}}for(const stock of this.dailyRecommendations){if(this.paperBook.positions.length>=5)break;if(!this.paperBook.positions.some(p=>p.code===stock.code))buy(stock)}}this.paperBook.lastEvaluated=day;localStorage.setItem(key,JSON.stringify(this.paperBook))},
@@ -173,13 +176,16 @@ export default {
       if (snapshotError) throw snapshotError
       const snapshot=snapshots?.[0]
       if (!snapshot) throw new Error('Supabase 尚无已发布的量化快照')
-      const { data:rows, error:scoresError } = await supabase.from('quant_latest_scores')
-        .select('symbol,name,industry,score,confidence,price,change_percent,position_min,position_max,excluded,detail,trade_date')
-        .order('excluded',{ascending:true}).order('score',{ascending:false}).order('confidence',{ascending:false}).limit(1000)
-      if (scoresError) throw scoresError
-      const stocks=(rows||[]).map(row=>({...row.detail,code:row.symbol,name:row.name,industry:row.industry,
-        score:row.score,confidence:row.confidence,price:Number(row.price),change:Number(row.change_percent),
-        position:[row.position_min,row.position_max],flags:row.excluded?(row.detail?.flags||['严格过滤']):(row.detail?.flags||[])}))
+      const rows=[]
+      for(let from=0;;from+=1000){
+        const {data:page,error:scoresError}=await supabase.from('quant_latest_scores')
+          .select('symbol,name,industry,score,confidence,price,change_percent,position_min,position_max,excluded,detail,trade_date')
+          .order('excluded',{ascending:true}).order('score',{ascending:false}).order('confidence',{ascending:false}).order('symbol',{ascending:true}).range(from,from+999)
+        if(scoresError)throw scoresError
+        rows.push(...(page||[]))
+        if(!page||page.length<1000)break
+      }
+      const stocks=rows.map(this.scoreRowToStock)
       this.coverageCount=snapshot.coverage_count
       let recommendations=stocks.map(stock=>stock.recommendation).filter(Boolean)
       const {data:recommendationRows}=await supabase.from('quant_daily_recommendations').select('*')
@@ -202,7 +208,8 @@ export default {
         this.error=`${e.message||'分析服务未连接'}，当前为演示快照，不可用于真实投资决策。`
       } finally { this.loading=false }
     },
-    async loadPersonal(){this.researchError='';try{const state=await loadResearchState(this.user);this.watchlist=state.watchlist;this.holdings=state.holdings;this.alerts=state.alerts;this.cloudResearchAvailable=Boolean(state.cloudResearchAvailable);if(this.user&&state.cloudResearchAvailable){try{await ensureDefaultAlertRules(this.user)}catch(e){if(!e.message?.includes('schema cache')&&e.code!=='PGRST205')throw e}this.holdings=await migrateLocalHoldings(this.user,this.holdings,this.stocks)}}catch(e){this.researchError=`个人投研数据读取失败：${e.message}`}},
+    async loadPersonal(){this.researchError='';try{const state=await loadResearchState(this.user);this.watchlist=state.watchlist;this.holdings=state.holdings;this.alerts=state.alerts;this.cloudResearchAvailable=Boolean(state.cloudHoldingsAvailable);if(this.user&&state.cloudHoldingsAvailable){this.holdings=await migrateLocalHoldings(this.user,this.holdings,this.stocks);this.save()}await this.hydratePersonalStocks();if(this.user&&state.cloudWatchlistAvailable){try{await ensureDefaultAlertRules(this.user)}catch(e){if(!e.message?.includes('schema cache')&&e.code!=='PGRST205')throw e}}}catch(e){this.researchError=`个人投研数据读取失败：${e.message}`}},
+    async hydratePersonalStocks(){const codes=[...new Set([...this.watchlist,...this.holdings.map(h=>h.code)])].filter(code=>!this.stocks.some(s=>s.code===code));if(!codes.length||!this.data)return;const {data:rows,error}=await supabase.from('quant_latest_scores').select('symbol,name,industry,score,confidence,price,change_percent,position_min,position_max,excluded,detail,trade_date').in('symbol',codes);if(error)throw error;const existing=new Set(this.stocks.map(s=>s.code));this.data.stocks.push(...(rows||[]).filter(row=>!existing.has(row.symbol)).map(this.scoreRowToStock))},
     range(key){if(!this.screen.ranges[key])this.screen.ranges[key]=[null,null];return this.screen.ranges[key]},
     screenChanged(){this.activePreset=this.activePreset?'custom':'';this.screenPage=1;clearTimeout(this.screenTimer);this.screenTimer=setTimeout(()=>this.runScreener(),350)},
     applyPreset(preset){this.screen=emptyScreen();this.screen.ranges=JSON.parse(JSON.stringify(preset.ranges));this.activePreset=preset.id;this.screenPage=1;this.runScreener()},
@@ -273,7 +280,7 @@ export default {
       <div class="as-of"><span :class="{demo}"></span><div><small>盘后评级</small><b>{{ time(data.updatedAt) }}</b></div><em>{{ data.modelVersion }}</em></div>
     </header>
 
-    <nav class="q-tabs"><button v-for="t in [{id:'cockpit',name:`投研驾驶舱${unreadAlerts.length?` · ${unreadAlerts.length}`:''}`},{id:'watchlist',name:'我的自选'},{id:'top30',name:'今日前30'},{id:'candidates',name:'市场与候选'},{id:'detail',name:'个股分析'},{id:'portfolio',name:'我的持仓'},{id:'validation',name:'模型与数据'}]" :key="t.id" :class="{active:tab===t.id}" @click="tab=t.id">{{ t.name }}</button></nav>
+    <nav class="q-tabs"><button v-for="t in [{id:'cockpit',name:`投研驾驶舱${unreadAlerts.length?` · ${unreadAlerts.length}`:''}`},{id:'watchlist',name:'我的自选'},{id:'top30',name:'今日前30'},{id:'candidates',name:'市场与候选'},{id:'detail',name:'个股分析'},{id:'portfolio',name:'我的持仓'},{id:'simulator',name:'一年模拟交易'},{id:'validation',name:'模型与数据'}]" :key="t.id" :class="{active:tab===t.id}" @click="tab=t.id">{{ t.name }}</button></nav>
 
     <template v-if="tab==='cockpit'">
       <section class="cockpit-hero"><div><span>PERSONAL RESEARCH COCKPIT</span><h2>今天需要关注什么？</h2><p>{{ user?'自选、持仓和盘后信号已连接云端。':'公开市场数据可浏览；登录后启用自选、预警和 AI 简报。' }}</p></div><button :disabled="!user||briefLoading" @click="generateBrief(watchStocks[0]||selectedStock)">{{briefLoading?'生成中…':'生成首要标的简报'}}</button></section>
@@ -390,6 +397,10 @@ export default {
       <section class="stock-table"><div class="s-row p-row s-head"><span>标的</span><span>成本 / 现价</span><span>数量 / 占比</span><span>市值</span><span>浮动盈亏</span><span>量化建议</span><span></span></div><div class="s-row p-row" v-for="(h,i) in portfolio" :key="`${h.code}-${i}`"><span><b>{{ h.name }}</b><small>{{ h.code }} · 模型分 {{ h.score??'—' }}</small></span><span><b>¥{{ h.cost.toFixed(2) }} / ¥{{ h.price.toFixed(2) }}</b></span><span><b>{{ h.shares }} 股</b><small>组合占比 {{h.weight.toFixed(1)}}%</small></span><span><b>{{ money(h.value) }}</b></span><span><b :class="h.pnl>=0?'up':'down'">{{ money(h.pnl) }}</b><small :class="h.pnlRate>=0?'up':'down'">{{percent(h.pnlRate)}}</small></span><span class="holding-advice"><b :class="h.advice.tone">{{h.advice.action}}</b><small>{{h.advice.reason}}</small><button class="advice-detail" @click="selectedHolding=h">查看完整判断 →</button></span><span><button class="remove" @click="removeHolding(i)">移除</button></span></div><div v-if="!holdings.length" class="empty-q">还没有持仓，添加后会自动计算组合占比、浮动盈亏与量化建议。</div></section>
       <p class="portfolio-note">建议依据盘后量化快照生成，不读取券商账户，也不构成投资建议；“加仓”应结合你的总资产、现金计划和单股风险上限执行。</p>
       <div v-if="selectedHolding" class="advice-modal" @click.self="selectedHolding=null"><article><button class="modal-close" @click="selectedHolding=null">×</button><header><span>POSITION DECISION</span><h2>{{selectedHolding.name}} <small>{{selectedHolding.code}}</small></h2><div><b :class="selectedHolding.advice.tone">{{selectedHolding.advice.action}}</b><em>目标仓位 {{selectedHolding.advice.target}}</em></div></header><section class="decision-summary"><span>判断结论</span><p>{{selectedHolding.advice.summary}}</p></section><div class="decision-metrics"><p><span>综合评分</span><b>{{selectedHolding.advice.score??'—'}}</b></p><p><span>模型置信度</span><b>{{selectedHolding.advice.confidence??'—'}}%</b></p><p><span>组合占比</span><b>{{selectedHolding.weight.toFixed(1)}}%</b></p><p><span>持仓盈亏</span><b :class="selectedHolding.pnlRate>=0?'up':'down'">{{percent(selectedHolding.pnlRate)}}</b></p></div><div class="decision-columns"><section><h3>支持当前判断的证据</h3><ul><li v-for="item in selectedHolding.advice.positives" :key="item">{{item}}</li></ul></section><section class="risk-column"><h3>风险与反证</h3><ul><li v-for="item in selectedHolding.advice.risks" :key="item">{{item}}</li></ul></section></div><section class="execution-card"><span>执行方式</span><p>{{selectedHolding.advice.execution}}</p></section><section class="review-card"><span>需要重新评估的条件</span><ul><li v-for="item in selectedHolding.advice.conditions" :key="item">{{item}}</li></ul></section><footer>判断基于 {{data.updatedAt.slice(0,10)}} 盘后快照，不构成证券投资建议。执行前请复核公司公告、现金计划与总资产配置。</footer></article></div>
+    </template>
+
+    <template v-else-if="tab==='simulator'">
+      <BacktestSimulator />
     </template>
 
     <template v-else>

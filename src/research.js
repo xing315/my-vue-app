@@ -4,6 +4,14 @@ export const localHoldings = () => {
   try { return JSON.parse(localStorage.getItem('quant-holdings') || '[]') } catch { return [] }
 }
 
+const OWNER_EMAIL=(import.meta.env.VITE_PRIVATE_OWNER_EMAIL||'157338342@qq.com').trim().toLowerCase()
+const OWNER_LEGACY_HOLDINGS=[
+  ['600640','国脉文化',10.05,1000],['000425','徐工机械',8.95,700],['600406','国电南瑞',25.97,100],
+  ['600031','三一重工',21.07,300],['002352','顺丰控股',37.78,300],['600104','上汽集团',15.56,1100],
+  ['600887','伊利股份',25.42,900],['601066','中信建投',25.60,100],['300124','汇川技术',60.05,100],
+  ['300015','爱尔眼科',13.60,100]
+].map(([code,name,cost,shares])=>({code,name,cost,shares}))
+
 export const isMissingResearchTable = error =>
   error?.code === 'PGRST205' || /schema cache|could not find the table/i.test(error?.message || '')
 
@@ -26,14 +34,17 @@ export async function loadResearchState(user) {
   ])
   const firstError=[watch,holdings].find(result=>result.error&&!isMissingResearchTable(result.error))?.error
   if(firstError) throw firstError
-  const cloudResearchAvailable=!isMissingResearchTable(watch.error)&&!isMissingResearchTable(holdings.error)
+  const cloudWatchlistAvailable=!watch.error
+  const cloudHoldingsAvailable=!holdings.error
+  const cloudResearchAvailable=cloudHoldingsAvailable
   return {watchlist:(watch.data||[]).map(row=>row.symbol),
-    holdings:holdings.error?localHoldings():(holdings.data||[]).map(row=>({...row,code:row.symbol,cost:Number(row.cost)})),cloudResearchAvailable,
+    holdings:holdings.error?localHoldings():(holdings.data||[]).map(row=>({...row,code:row.symbol,cost:Number(row.cost)})),cloudResearchAvailable,cloudHoldingsAvailable,cloudWatchlistAvailable,
     alerts:alerts.error?[]:(alerts.data||[]).map(row=>({...row.signal,signalId:row.signal_id,readAt:row.read_at,inboxCreatedAt:row.created_at})),savedNews:saved.error?[]:(saved.data||[])}
 }
 
 export async function migrateLocalHoldings(user, cloudHoldings=[], instruments=[]) {
-  const local=localHoldings()
+  let local=localHoldings()
+  if(!local.length&&!cloudHoldings.length&&user?.email?.trim().toLowerCase()===OWNER_EMAIL)local=OWNER_LEGACY_HOLDINGS
   if(!user||!local.length)return cloudHoldings
   const names=new Map(instruments.map(stock=>[stock.code,stock.name]))
   const rows=local.filter(h=>/^[036]\d{5}$/.test(h.code)&&Number(h.cost)>0&&Number(h.shares)>0)
@@ -56,11 +67,8 @@ export async function toggleWatchlist(user, symbol, active) {
 
 export async function addCloudHolding(user, holding) {
   if(!user) throw new Error('请先登录后同步持仓')
-  const {data:existing,error:lookupError}=await supabase.from('quant_holdings').select('id').eq('user_id',user.id).eq('symbol',holding.code).limit(1)
-  if(lookupError)throw lookupError
   const payload={user_id:user.id,symbol:holding.code,name:holding.name,cost:holding.cost,shares:holding.shares,updated_at:new Date().toISOString()}
-  const query=existing?.[0]?.id?supabase.from('quant_holdings').update(payload).eq('id',existing[0].id):supabase.from('quant_holdings').insert(payload)
-  const {data,error}=await query.select('id,symbol,name,cost,shares').single()
+  const {data,error}=await supabase.from('quant_holdings').upsert(payload,{onConflict:'user_id,symbol'}).select('id,symbol,name,cost,shares').single()
   if(error)throw error;return {...data,code:data.symbol,cost:Number(data.cost)}
 }
 

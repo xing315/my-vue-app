@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from .scoring import rating_for
+from .backtest import run_walk_forward
 
 app = FastAPI(title="A股中长线量化研究服务", version="1.0.0")
 app.add_middleware(CORSMiddleware,
@@ -123,6 +124,12 @@ def dashboard():
         payload.setdefault("sources", []).append({"name":"AKShare盘中行情","state":"offline","detail":type(exc).__name__})
     for stock in payload.get("stocks", []): stock["rating"] = rating_for(int(stock["score"]))
     return payload
+
+@app.get("/api/quant/backtest")
+def backtest(initial_cash: float = Query(100_000, ge=10_000, le=10_000_000),
+             days: int = Query(365, ge=90, le=1095)):
+    """Auditable walk-forward simulation based only on persisted score snapshots."""
+    return run_walk_forward(DATA_ROOT, initial_cash=initial_cash, days=days)
 
 @app.get("/api/quant/screener")
 def screener(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100),
