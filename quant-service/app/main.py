@@ -127,9 +127,17 @@ def dashboard():
 
 @app.get("/api/quant/backtest")
 def backtest(initial_cash: float = Query(100_000, ge=10_000, le=10_000_000),
-             days: int = Query(365, ge=90, le=1095)):
+             days: int = Query(365, ge=90, le=1095),
+             holdings: int = Query(5, ge=1, le=20),
+             min_score: int = Query(70, ge=0, le=100),
+             min_confidence: int = Query(70, ge=0, le=100),
+             max_per_industry: int = Query(2, ge=1, le=10),
+             commission_rate: float = Query(0.0003, ge=0, le=0.01),
+             stamp_tax_rate: float = Query(0.0005, ge=0, le=0.01)):
     """Auditable walk-forward simulation based only on persisted score snapshots."""
-    return run_walk_forward(DATA_ROOT, initial_cash=initial_cash, days=days)
+    return run_walk_forward(DATA_ROOT, initial_cash=initial_cash, days=days, holdings=holdings,
+        min_score=min_score, min_confidence=min_confidence, max_per_industry=max_per_industry,
+        commission_rate=commission_rate, stamp_tax_rate=stamp_tax_rate)
 
 @app.get("/api/quant/screener")
 def screener(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100),

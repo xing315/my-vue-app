@@ -2,6 +2,10 @@
 import { supabase } from './supabase.js'
 import { loadResearchState, migrateLocalHoldings, ensureDefaultAlertRules, toggleWatchlist, addCloudHolding, removeCloudHolding, markAlertRead } from './research.js'
 import BacktestSimulator from './components/BacktestSimulator.vue'
+import TradeJournal from './components/TradeJournal.vue'
+import PortfolioRisk from './components/PortfolioRisk.vue'
+import AlertCenter from './components/AlertCenter.vue'
+import StockResearchWorkspace from './components/StockResearchWorkspace.vue'
 
 const chartShardCache = new Map()
 
@@ -89,7 +93,7 @@ const DEMO = {
 }
 
 export default {
-  components: { BacktestSimulator },
+  components: { BacktestSimulator, TradeJournal, PortfolioRisk, AlertCenter, StockResearchWorkspace },
   props: { user: Object },
   data: () => ({ data:null, loading:true, query:'', industry:'all', minScore:0, selected:null, selectedHolding:null, stockDetail:null, detailLoading:false, detailError:'', chartWindow:120, budget:100000, holdings:[], watchlist:[], alerts:[], researchError:'', cloudResearchAvailable:false,watchRisk:'all', form:{code:'',name:'',cost:'',shares:''}, holdingLookupField:'',holdingSuggestionIndex:0,lookupContext:'',lookupIndex:0,paperBook:{cash:100000,positions:[],operations:[],startedAt:''},tab:'cockpit', error:'', demo:false, coverageCount:0, brief:'',briefLoading:false,briefError:'',quotaRemaining:null,
     screen:emptyScreen(),screenGroups:SCREEN_GROUPS,columnOptions:COLUMN_OPTIONS,presets:PRESETS,activePreset:'',screenItems:[],screenTotal:0,screenPage:1,screenPageSize:50,screenLoading:false,screenError:'',screenTradeDate:'',filterOpen:false,savedScreens:[],selectedScreenId:'',saveError:'',screenTimer:null }),
@@ -280,7 +284,7 @@ export default {
       <div class="as-of"><span :class="{demo}"></span><div><small>盘后评级</small><b>{{ time(data.updatedAt) }}</b></div><em>{{ data.modelVersion }}</em></div>
     </header>
 
-    <nav class="q-tabs"><button v-for="t in [{id:'cockpit',name:`投研驾驶舱${unreadAlerts.length?` · ${unreadAlerts.length}`:''}`},{id:'watchlist',name:'我的自选'},{id:'top30',name:'今日前30'},{id:'candidates',name:'市场与候选'},{id:'detail',name:'个股分析'},{id:'portfolio',name:'我的持仓'},{id:'simulator',name:'一年模拟交易'},{id:'validation',name:'模型与数据'}]" :key="t.id" :class="{active:tab===t.id}" @click="tab=t.id">{{ t.name }}</button></nav>
+    <nav class="q-tabs"><button v-for="t in [{id:'cockpit',name:`投研驾驶舱${unreadAlerts.length?` · ${unreadAlerts.length}`:''}`},{id:'alerts',name:`预警中心${unreadAlerts.length?` · ${unreadAlerts.length}`:''}`},{id:'watchlist',name:'我的自选'},{id:'top30',name:'今日前30'},{id:'candidates',name:'市场与候选'},{id:'detail',name:'个股分析'},{id:'portfolio',name:'我的持仓'},{id:'journal',name:'交易复盘'},{id:'simulator',name:'回测实验室'},{id:'validation',name:'模型与数据'}]" :key="t.id" :class="{active:tab===t.id}" @click="tab=t.id">{{ t.name }}</button></nav>
 
     <template v-if="tab==='cockpit'">
       <section class="cockpit-hero"><div><span>PERSONAL RESEARCH COCKPIT</span><h2>今天需要关注什么？</h2><p>{{ user?'自选、持仓和盘后信号已连接云端。':'公开市场数据可浏览；登录后启用自选、预警和 AI 简报。' }}</p></div><button :disabled="!user||briefLoading" @click="generateBrief(watchStocks[0]||selectedStock)">{{briefLoading?'生成中…':'生成首要标的简报'}}</button></section>
@@ -288,6 +292,10 @@ export default {
       <section class="cockpit-grid"><article class="panel-q"><span>TODAY TIMELINE</span><h3>今日发生了什么</h3><div v-if="timeline.length" class="signal-list"><button v-for="item in timeline" :key="`${item.type}-${item.symbol}-${item.title}`" :class="[item.severity,{read:item.readAt}]" @click="openTimeline(item)"><i></i><span><b>{{item.title}}</b><small>{{item.detail}}</small><em>{{item.date}} · {{item.source}}</em></span></button></div><div v-else class="detail-state">{{user?'暂无新的盘后信号':'登录后查看与你的自选和持仓相关的信号'}}</div></article>
         <article class="panel-q"><span>LONG-TERM PULSE</span><h3>{{watchStocks.length?'自选股脉搏':'今日价值候选'}}</h3><div class="watch-pulse"><button v-for="s in cockpitStocks" :key="s.code" @click="select(s)"><span><b>{{s.name}}</b><small>{{s.code}} · {{s.industry}}</small></span><strong :class="tone(valueScore(s))">{{valueScore(s)}}</strong><em>价值分</em></button></div></article></section>
       <section v-if="brief||briefError" class="panel-q brief-card"><span>AI RESEARCH BRIEF</span><h3>证据约束研究简报</h3><p v-if="brief" class="brief-content">{{brief}}</p><p v-if="briefError" class="brief-error">{{briefError}}</p><footer v-if="quotaRemaining!==null">今日剩余 {{quotaRemaining}} / 10 次 · AI 只解释，不参与评分</footer></section>
+    </template>
+
+    <template v-else-if="tab==='alerts'">
+      <AlertCenter :user="user" :alerts="alerts" @read="readAlert" />
     </template>
 
     <template v-else-if="tab==='watchlist'">
@@ -380,6 +388,7 @@ export default {
         <article class="panel-q budget"><span>POSITION CALCULATOR</span><h3>预算换算</h3><label>本次可用预算 <span><b>¥</b><input type="number" min="0" step="1000" v-model.number="budget"></span></label><div class="budget-results"><p><span>建议仓位</span><b>{{ selectedStock.position[1] ? `${selectedStock.position[0]}–${selectedStock.position[1]}%` : '不建议' }}</b></p><p><span>按区间中值估算</span><b>{{ quantity }} 股</b></p><p><span>预计占用</span><b>{{ money(invested) }}</b></p></div><small>仅按本次预算与 100 股整数单位换算，不代表完整资产配置建议。</small></article>
         <article class="panel-q valuation"><span>VALUATION SNAPSHOT</span><h3>估值快照</h3><div><p><span>PE (TTM)</span><b>{{ selectedStock.pe ?? '—' }}</b><small>市盈率</small></p><p><span>PB</span><b>{{ selectedStock.pb ?? '—' }}</b><small>市净率</small></p><p><span>置信度</span><b>{{ selectedStock.confidence }}%</b><small>数据完整性</small></p></div><p class="notice">估值低不等于风险低，需要与质量和成长同时判断。</p></article>
       </section>
+      <StockResearchWorkspace :user="user" :stock="selectedStock" :financials="stockDetail?.financials||[]" />
     </template>
 
     <template v-else-if="tab==='portfolio'">
@@ -395,8 +404,13 @@ export default {
       </form>
       <section class="portfolio-summary"><div><span>持仓估值</span><b>{{ money(totalValue) }}</b></div><div><span>持仓数量</span><b>{{ holdings.length }}</b></div><div><span>建议调整</span><b>{{portfolio.filter(h=>/加仓|减仓|集中度/.test(h.advice.action)).length}} 只</b></div><div><span>同步状态</span><b>{{user&&cloudResearchAvailable?'云端已同步':'本机持久化'}}</b></div></section>
       <section class="stock-table"><div class="s-row p-row s-head"><span>标的</span><span>成本 / 现价</span><span>数量 / 占比</span><span>市值</span><span>浮动盈亏</span><span>量化建议</span><span></span></div><div class="s-row p-row" v-for="(h,i) in portfolio" :key="`${h.code}-${i}`"><span><b>{{ h.name }}</b><small>{{ h.code }} · 模型分 {{ h.score??'—' }}</small></span><span><b>¥{{ h.cost.toFixed(2) }} / ¥{{ h.price.toFixed(2) }}</b></span><span><b>{{ h.shares }} 股</b><small>组合占比 {{h.weight.toFixed(1)}}%</small></span><span><b>{{ money(h.value) }}</b></span><span><b :class="h.pnl>=0?'up':'down'">{{ money(h.pnl) }}</b><small :class="h.pnlRate>=0?'up':'down'">{{percent(h.pnlRate)}}</small></span><span class="holding-advice"><b :class="h.advice.tone">{{h.advice.action}}</b><small>{{h.advice.reason}}</small><button class="advice-detail" @click="selectedHolding=h">查看完整判断 →</button></span><span><button class="remove" @click="removeHolding(i)">移除</button></span></div><div v-if="!holdings.length" class="empty-q">还没有持仓，添加后会自动计算组合占比、浮动盈亏与量化建议。</div></section>
+      <PortfolioRisk :portfolio="portfolio" />
       <p class="portfolio-note">建议依据盘后量化快照生成，不读取券商账户，也不构成投资建议；“加仓”应结合你的总资产、现金计划和单股风险上限执行。</p>
       <div v-if="selectedHolding" class="advice-modal" @click.self="selectedHolding=null"><article><button class="modal-close" @click="selectedHolding=null">×</button><header><span>POSITION DECISION</span><h2>{{selectedHolding.name}} <small>{{selectedHolding.code}}</small></h2><div><b :class="selectedHolding.advice.tone">{{selectedHolding.advice.action}}</b><em>目标仓位 {{selectedHolding.advice.target}}</em></div></header><section class="decision-summary"><span>判断结论</span><p>{{selectedHolding.advice.summary}}</p></section><div class="decision-metrics"><p><span>综合评分</span><b>{{selectedHolding.advice.score??'—'}}</b></p><p><span>模型置信度</span><b>{{selectedHolding.advice.confidence??'—'}}%</b></p><p><span>组合占比</span><b>{{selectedHolding.weight.toFixed(1)}}%</b></p><p><span>持仓盈亏</span><b :class="selectedHolding.pnlRate>=0?'up':'down'">{{percent(selectedHolding.pnlRate)}}</b></p></div><div class="decision-columns"><section><h3>支持当前判断的证据</h3><ul><li v-for="item in selectedHolding.advice.positives" :key="item">{{item}}</li></ul></section><section class="risk-column"><h3>风险与反证</h3><ul><li v-for="item in selectedHolding.advice.risks" :key="item">{{item}}</li></ul></section></div><section class="execution-card"><span>执行方式</span><p>{{selectedHolding.advice.execution}}</p></section><section class="review-card"><span>需要重新评估的条件</span><ul><li v-for="item in selectedHolding.advice.conditions" :key="item">{{item}}</li></ul></section><footer>判断基于 {{data.updatedAt.slice(0,10)}} 盘后快照，不构成证券投资建议。执行前请复核公司公告、现金计划与总资产配置。</footer></article></div>
+    </template>
+
+    <template v-else-if="tab==='journal'">
+      <TradeJournal :user="user" :stocks="stocks" :snapshot-date="data.updatedAt.slice(0,10)" />
     </template>
 
     <template v-else-if="tab==='simulator'">

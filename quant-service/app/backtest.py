@@ -34,7 +34,8 @@ def _price_book(data_root: Path, symbols: set[str], start: date, end: date) -> d
 
 def run_walk_forward(data_root: Path, initial_cash: float = 100_000, days: int = 365,
                      holdings: int = 5, commission_rate: float = 0.0003,
-                     stamp_tax_rate: float = 0.0005) -> dict:
+                     stamp_tax_rate: float = 0.0005, min_score: int = 70,
+                     min_confidence: int = 70, max_per_industry: int = 2) -> dict:
     """Replay recorded score snapshots; signals at T close execute at the next available open."""
     db = connect_database(data_root)
     try:
@@ -53,10 +54,11 @@ def run_walk_forward(data_root: Path, initial_cash: float = 100_000, days: int =
 
     score_dates = sorted({row[0] for row in rows})
     required = min(200, max(120, round(days * 0.55)))
-    if len(score_dates) < required:
+    if len(score_dates) < 2:
         return {"status": "insufficient", "message": "真实的一年仿真需要持续积累逐日评分快照，不能用今天的评分倒推过去。",
                 "startDate": str(score_dates[0]), "endDate": str(score_dates[-1]),
                 "availableDays": len(score_dates), "requiredDays": required, "calendarDays": (score_dates[-1]-score_dates[0]).days + 1}
+    sample_sufficient = len(score_dates) >= required
 
     by_date: dict[date, list[dict]] = {}
     symbols = set()
@@ -81,8 +83,8 @@ def run_walk_forward(data_root: Path, initial_cash: float = 100_000, days: int =
         execute_date = score_dates[index + 1]
         candidates, industries = [], Counter()
         for item in by_date[signal_date]:
-            if item["excluded"] or item["score"] < 70 or item["confidence"] < 70 or item["positionMax"] <= 0: continue
-            if industries[item["industry"]] >= 2: continue
+            if item["excluded"] or item["score"] < min_score or item["confidence"] < min_confidence or item["positionMax"] <= 0: continue
+            if industries[item["industry"]] >= max_per_industry: continue
             if price_on(item["symbol"], execute_date, "open") is None: continue
             candidates.append(item); industries[item["industry"]] += 1
             if len(candidates) == holdings: break
@@ -122,10 +124,23 @@ def run_walk_forward(data_root: Path, initial_cash: float = 100_000, days: int =
     for value in values:
         peak = max(peak, value); max_drawdown = min(max_drawdown, value / peak - 1)
     final_value = values[-1]
-    return {"status": "complete", "initialCash": initial_cash, "finalValue": round(final_value, 2),
+    daily_returns = [values[i] / values[i - 1] - 1 for i in range(1, len(values)) if values[i - 1] > 0]
+    mean_return = sum(daily_returns) / len(daily_returns) if daily_returns else 0.0
+    variance = sum((value - mean_return) ** 2 for value in daily_returns) / max(1, len(daily_returns) - 1)
+    annual_volatility = math.sqrt(variance) * math.sqrt(250)
+    sharpe = mean_return / math.sqrt(variance) * math.sqrt(250) if variance > 0 else None
+    elapsed = max(1, (score_dates[-1] - score_dates[0]).days)
+    annualized_return = (final_value / initial_cash) ** (365 / elapsed) - 1 if sample_sufficient and final_value > 0 else None
+    return {"status": "complete" if sample_sufficient else "provisional",
+            "message": None if sample_sufficient else f"当前只有 {len(score_dates)} 个评分交易日，以下为短样本前向模拟；不能据此推断一年收益。",
+            "availableDays": len(score_dates), "requiredDays": required,
+            "initialCash": initial_cash, "finalValue": round(final_value, 2),
             "totalReturn": round(final_value / initial_cash - 1, 6), "profit": round(final_value - initial_cash, 2),
+            "annualizedReturn": round(annualized_return, 6) if annualized_return is not None else None,
+            "annualVolatility": round(annual_volatility, 6) if sample_sufficient else None,
+            "sharpe": round(sharpe, 4) if sample_sufficient and sharpe is not None else None,
             "maxDrawdown": round(max_drawdown, 6), "winRate": round(sum(r > 0 for r in closed_returns) / len(closed_returns), 4) if closed_returns else None,
             "tradeCount": len(trades), "fees": round(total_fees, 2), "startDate": str(score_dates[0]), "endDate": str(score_dates[-1]),
             "scoreDays": len(score_dates), "curve": curve, "trades": list(reversed(trades[-100:])),
             "positions": [{"symbol": s, **p} for s, p in positions.items()],
-            "rules": ["T 日收盘评分，最早 T+1 开盘成交", "评分与置信度均不低于 70，最多 5 只，同一行业最多 2 只", "按模型仓位上限买入，100 股整手", "佣金万三且最低 5 元，卖出印花税万五"]}
+            "rules": ["T 日收盘评分，最早 T+1 开盘成交", f"评分不低于 {min_score}、置信度不低于 {min_confidence}%，最多 {holdings} 只，同一行业最多 {max_per_industry} 只", "按模型仓位上限买入，100 股整手", f"佣金 {commission_rate:.4%} 且最低 5 元，卖出印花税 {stamp_tax_rate:.4%}"]}
