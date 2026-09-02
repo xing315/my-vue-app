@@ -48,41 +48,17 @@ export default {
   methods: {
     async getCurrentUser() {
       try {
-        console.log('正在获取当前用户...')
         const { data: { user }, error: authError } = await supabase.auth.getUser()
         
         if (authError) {
-          console.error('获取用户失败:', authError)
           this.currentUser = null
           return
         }
         
         this.currentUser = user
-        console.log('当前用户:', user)
-        if (user) {
-          console.log('用户ID:', user.id)
-          console.log('用户ID类型:', typeof user.id)
-          console.log('用户ID格式是否为UUID:', this.isValidUUID(user.id))
-          
-          // 检查会话信息
-          const { data: { session }, error: sessionError } = await supabase.auth.getSession()
-          if (sessionError) {
-            console.error('获取会话失败:', sessionError)
-          } else {
-            console.log('当前会话:', session)
-            if (session) {
-              console.log('会话令牌:', session.access_token.substring(0, 20) + '...')
-            }
-          }
-        }
-      } catch (error) {
-        console.error('获取用户失败:', error)
+      } catch {
         this.currentUser = null
       }
-    },
-    isValidUUID(str) {
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-      return uuidRegex.test(str)
     },
     async addTransaction() {
       if (this.newTransaction.amount && this.newTransaction.amount > 0) {
@@ -96,11 +72,6 @@ export default {
             return
           }
           
-          console.log('添加交易前的用户信息:', this.currentUser)
-          console.log('用户ID:', this.currentUser.id)
-          console.log('用户ID类型:', typeof this.currentUser.id)
-          console.log('用户ID格式是否为UUID:', this.isValidUUID(this.currentUser.id))
-          
           const transactionData = {
             date: this.newTransaction.date,
             person: this.newTransaction.person,
@@ -110,27 +81,12 @@ export default {
             user_id: this.currentUser.id
           }
           
-          console.log('准备添加的交易数据:', transactionData)
-          console.log('Supabase 配置:', {
-            url: import.meta.env.VITE_SUPABASE_URL,
-            anonKey: import.meta.env.VITE_SUPABASE_ANON_KEY ? '已配置' : '未配置'
-          })
-          
           const { data, error } = await supabase
             .from('transactions')
             .insert([transactionData])
             .select()
           
-          console.log('添加交易结果:', { data, error })
-          
           if (error) {
-            console.error('添加交易失败:', error)
-            console.error('错误详情:', {
-              message: error.message,
-              code: error.code,
-              hint: error.hint,
-              details: error.details
-            })
             throw error
           }
           
@@ -140,7 +96,6 @@ export default {
             alert('添加成功！')
           }
         } catch (error) {
-          console.error('添加交易失败:', error)
           alert(`添加失败: ${error.message || '请检查网络连接和 Supabase 配置'}`)
         } finally {
           this.loading = false
@@ -153,11 +108,8 @@ export default {
         await this.getCurrentUser()
         
         if (!this.currentUser || !this.currentUser.id) {
-          console.log('用户未登录，无法加载交易数据')
           return
         }
-        
-        console.log('加载交易数据，用户ID:', this.currentUser.id)
         
         const { data, error } = await supabase
           .from('transactions')
@@ -165,18 +117,11 @@ export default {
           .eq('user_id', this.currentUser.id)
           .order('date', { ascending: false })
         
-        console.log('加载交易数据结果:', { data, error })
-        
         if (error) {
-          console.error('加载交易数据失败:', error)
           throw error
         }
-        
-        console.log('加载的数据:', data)
         this.transactions = data || []
-      } catch (error) {
-        console.error('加载交易数据失败:', error)
-      }
+      } catch { this.transactions = [] }
     },
     async deleteTransaction(id) {
       try {
@@ -195,14 +140,12 @@ export default {
           .eq('user_id', this.currentUser.id)
         
         if (error) {
-          console.error('删除交易失败:', error)
           throw error
         }
         
         this.transactions = this.transactions.filter(transaction => transaction.id !== id)
         alert('删除成功！')
       } catch (error) {
-        console.error('删除交易失败:', error)
         alert(`删除失败: ${error.message || '请检查网络连接和 Supabase 配置'}`)
       }
     },
@@ -224,14 +167,12 @@ export default {
           .eq('user_id', this.currentUser.id)
         
         if (error) {
-          console.error('清空数据失败:', error)
           throw error
         }
         
         this.transactions = []
         alert('清空成功！')
       } catch (error) {
-        console.error('清空数据失败:', error)
         alert(`清空失败: ${error.message || '请检查网络连接和 Supabase 配置'}`)
       }
     },

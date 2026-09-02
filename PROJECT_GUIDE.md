@@ -1,8 +1,10 @@
-# 智能投研网站：项目规模、接口、数据库与使用手册
+# 智能投研网站：2026-08-08 项目容量与线上状态快照
 
 > 统计时间：2026-08-08；工作区：`/Users/zhx/Documents/my-vue-app`；Supabase 项目：`ohnnjrbutzbkmjcdbpxt`。
 >
 > 本文中的本地容量来自 `du`，云端数据库容量来自 Supabase SQL Editor 的只读查询。容量会随着每日行情、日志、构建产物和数据库记录持续变化。
+>
+> 本文保留当日容量和线上状态用于历史对照。当前页面功能、架构、接口和维护方式请以 [README](README.md)、[页面与功能手册](docs/PAGES_AND_FEATURES.md)、[系统架构](docs/ARCHITECTURE.md)、[数据与接口](docs/DATA_AND_APIS.md) 和 [运行维护手册](docs/OPERATIONS.md) 为准。
 
 ## 1. 当前规模总览
 
@@ -11,11 +13,11 @@
 | 本地项目总占用 | **699 MB** | 包含依赖、Python 虚拟环境、行情数据、Git 和构建产物 |
 | Supabase 数据库 | **24 MB** | 整个 Postgres 数据库当前实际大小 |
 | Supabase `public` 表 | **12 MB** | 业务表、索引等关系对象合计 |
-| 本地业务 HTTP 接口 | **5 个** | FastAPI，默认监听 `127.0.0.1:8000` |
+| 本地业务 HTTP 接口 | **6 个** | 当前源码含健康检查、看板、回测、选股、详情和新闻 |
 | Supabase Edge Functions | **3 个** | 云端 HTTP 接口 |
-| 主要 HTTP 接口合计 | **8 个** | 不把自动生成的 REST 表接口和数据库 RPC 重复计算在内 |
+| 主要 HTTP 接口合计 | **9 个** | 6个FastAPI入口和3个Edge Functions |
 | 数据库 RPC 函数 | **7 个** | 配额、会员订单和更新时间等数据库函数 |
-| 仓库声明的业务表 | **18 张** | 以 `supabase/migrations` 为准 |
+| 仓库当前声明的业务表 | **21 张** | 2026-08-22源码统计；历史线上状态仍见下文 |
 | 线上实际 `public` 表 | **16 张** | 不包括 `auth`、`storage` 等 Supabase 系统表 |
 | 本地历史行情文件 | **5,204 个** | 每只股票一个 Parquet 文件 |
 
@@ -74,7 +76,7 @@ Storage 中声明了公开只读桶 `quant-stock-charts`，用于保存 gzip 图
 
 ## 4. HTTP 接口清单
 
-### 4.1 本地 FastAPI：5 个
+### 4.1 本地 FastAPI：6 个
 
 开发环境基址：`http://127.0.0.1:8000`。Vite 会把 `/api/quant/*` 代理到该地址。
 
@@ -82,6 +84,7 @@ Storage 中声明了公开只读桶 `quant-stock-charts`，用于保存 gzip 图
 | --- | --- | --- |
 | GET | `/health` | 服务健康检查 |
 | GET | `/api/quant/dashboard` | 投研驾驶舱、市场快照、评分、推荐与信号 |
+| GET | `/api/quant/backtest` | 可配置的无未来数据前向回测；短样本不年化 |
 | GET | `/api/quant/screener` | 多条件选股、排序和分页 |
 | GET | `/api/quant/stocks/{symbol}` | 个股价格、均线、财务和风险统计 |
 | GET | `/api/quant/news?symbols=...` | 真实财经资讯及股票精确关联 |
@@ -96,7 +99,7 @@ Storage 中声明了公开只读桶 `quant-stock-charts`，用于保存 gzip 图
 
 ### 4.3 数据库自动接口
 
-Supabase 会为暴露的 `public` 表提供 REST Data API，并为允许调用的数据库函数提供 RPC。它们受表权限和 RLS 控制，不应与上面的 8 个业务 HTTP 入口简单相加。
+Supabase 会为暴露的 `public` 表提供 REST Data API，并为允许调用的数据库函数提供 RPC。它们受表权限和 RLS 控制，不应与上面的9个主要HTTP入口简单相加。
 
 仓库目前包含 7 个数据库函数：
 
@@ -110,7 +113,7 @@ Supabase 会为暴露的 `public` 表提供 REST Data API，并为允许调用�
 
 ## 5. 数据库表清单
 
-### 5.1 量化与投研：11 张
+### 5.1 量化与投研：13 张
 
 | 表 | 作用 | 访问模型 |
 | --- | --- | --- |
@@ -125,12 +128,15 @@ Supabase 会为暴露的 `public` 表提供 REST Data API，并为允许调用�
 | `quant_user_alerts` | 用户预警收件箱和已读状态 | 用户只能管理自己的记录 |
 | `quant_saved_news` | 用户收藏的真实新闻 | 用户只能管理自己的记录 |
 | `quant_saved_screens` | 专业筛选器保存方案 | 用户只能管理自己的记录 |
+| `quant_trade_journal` | 手工交易、理由和复盘记录 | 用户只能管理自己的记录 |
+| `quant_research_notes` | 个股逻辑、反证和复查计划 | 用户只能管理自己的记录 |
 
-### 5.2 AI、会员、资料与遥测：7 张
+### 5.2 AI、博客、会员、资料与遥测：8 张
 
 | 表 | 作用 |
 | --- | --- |
 | `ai_daily_usage` | AI 每日配额计数 |
+| `blog_posts` | 博客文章 |
 | `members` | 会员账户 |
 | `member_transactions` | 会员交易主记录 |
 | `member_transaction_items` | 会员交易明细 |
@@ -140,7 +146,7 @@ Supabase 会为暴露的 `public` 表提供 REST Data API，并为允许调用�
 
 ### 5.3 当前线上与迁移文件的差异
 
-仓库迁移声明 **18 张**业务表，但 2026-08-08 线上只读查询发现 `public` 下共有 **16 张**表：
+在2026-08-08快照时，仓库迁移声明 **18 张**业务表，线上只读查询发现 `public` 下共有 **16 张**表。当前仓库已增加到21张，以下差异仅保留为当日部署记录：
 
 - 尚未在线上出现：`quant_watchlist`、`quant_holdings`、`quant_daily_scores`。
 - 线上额外存在旧表：`transactions`，它不在当前迁移文件中。
@@ -287,4 +293,3 @@ npx supabase@latest secrets set AI_ALLOWED_USER_ID=你的用户UUID --project-re
 - 项目主说明：[`README.md`](./README.md)
 - 量化服务说明：[`quant-service/README.md`](./quant-service/README.md)
 - 数据库迁移：[`supabase/migrations`](./supabase/migrations)
-

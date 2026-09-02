@@ -29,3 +29,12 @@ def test_downgrade_and_new_risk_label():
 
 def test_first_snapshot_has_no_false_changes():
     assert build_signal_events(snapshot("2026-08-06", [stock()])) == []
+
+
+def test_recent_signal_is_suppressed_by_cooldown():
+    old = snapshot("2026-08-05", [stock(score=68)])
+    new = snapshot("2026-08-06", [stock(score=74)])
+    recent = [{"symbol":"600036", "signal_type":"score_change", "trade_date":"2026-08-04"}]
+    types = {event["signal_type"] for event in build_signal_events(new, old, recent_events=recent)}
+    assert "score_change" not in types
+    assert "score_above_70" in types

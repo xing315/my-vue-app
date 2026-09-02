@@ -13,16 +13,23 @@
     "quant:db:init": "cd quant-service && .venv/bin/python -m app.pipeline db-init",
     "quant:deepseek:configure": "sh ./quant-service/configure_deepseek.sh",
     "quant:server": "./quant-service/run_server.sh",
+    "test": "vitest run",
+    "test:python": "cd quant-service && .venv/bin/python -m pytest -q",
+    "test:all": "npm run test && npm run test:python && npm run build",
     "build": "vite build",
     "preview": "vite preview"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.98.0",
-    "vue": "^3.5.25"
+    "vue": "^3.5.25",
+    "vue-router": "^4.6.4"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.2",
+    "@vue/test-utils": "^2.5.0",
+    "jsdom": "^29.1.1",
     "vite": "^7.2.4",
-    "vite-plugin-vue-devtools": "^8.0.5"
+    "vite-plugin-vue-devtools": "^8.0.5",
+    "vitest": "^4.1.11"
   }
 }

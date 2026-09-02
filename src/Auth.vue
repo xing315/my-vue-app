@@ -29,14 +29,12 @@ export default {
         let result
         if (this.isLogin) {
           // 登录
-          console.log('尝试登录:', this.formData.email)
           result = await supabase.auth.signInWithPassword({
             email: this.formData.email,
             password: this.formData.password
           })
         } else {
           // 注册
-          console.log('尝试注册:', this.formData.email)
           result = await supabase.auth.signUp({
             email: this.formData.email,
             password: this.formData.password,
@@ -45,18 +43,13 @@ export default {
         }
         
         if (result.error) {
-          console.error('认证失败:', result.error)
           throw result.error
         }
         
-        // 登录成功后，保存用户信息到本地存储
         if (result.data.user) {
-          console.log('认证成功:', result.data.user)
-          localStorage.setItem('user', JSON.stringify(result.data.user))
           this.$emit('auth-success', result.data.user)
         }
       } catch (error) {
-        console.error('认证错误:', error)
         this.error = error.message || '操作失败，请重试'
       } finally {
         this.loading = false

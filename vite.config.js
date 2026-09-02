@@ -23,5 +23,6 @@ export default defineConfig({
     proxy: {
       '/api/quant': `http://127.0.0.1:${quantApiPort}`
     },
-  }
+  },
+  test: { environment:'jsdom' }
 })

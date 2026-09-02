@@ -46,15 +46,27 @@ def history_features(frame: pd.DataFrame) -> dict:
 def dimension_scores(frame: pd.DataFrame) -> pd.DataFrame:
     out = frame.copy()
     cash_quality = np.where((out.get("profit", 0) > 0), out.get("cashflow_ps", np.nan), np.nan)
-    out["quality_n"] = pd.concat([
+    quality_parts = [
         percentile(out.get("roe", pd.Series(index=out.index,dtype=float))),
         percentile(out.get("gross_margin", pd.Series(index=out.index,dtype=float))),
         percentile(pd.Series(cash_quality,index=out.index)),
-    ],axis=1).mean(axis=1)
-    out["growth_n"] = pd.concat([
+    ]
+    # 多期财务趋势可用时（financial_history 已缓存），加入盈利能力与毛利率的边际变化
+    roe_trend = out.get("roe_trend", pd.Series(index=out.index,dtype=float))
+    margin_change = out.get("margin_change", pd.Series(index=out.index,dtype=float))
+    if roe_trend.notna().sum() >= 100:
+        quality_parts.append(percentile(roe_trend))
+    if margin_change.notna().sum() >= 100:
+        quality_parts.append(percentile(margin_change))
+    out["quality_n"] = pd.concat(quality_parts, axis=1).mean(axis=1)
+    growth_parts = [
         percentile(out.get("revenue_growth", pd.Series(index=out.index,dtype=float))),
         percentile(out.get("profit_growth", pd.Series(index=out.index,dtype=float))),
-    ],axis=1).mean(axis=1)
+    ]
+    growth_std = out.get("revenue_growth_std", pd.Series(index=out.index,dtype=float))
+    if growth_std.notna().sum() >= 100:
+        growth_parts.append(percentile(growth_std, higher_is_better=False))  # 增速越稳越好
+    out["growth_n"] = pd.concat(growth_parts, axis=1).mean(axis=1)
     pe = out.get("pe", pd.Series(index=out.index,dtype=float)).where(lambda x: x > 0)
     pb = out.get("pb", pd.Series(index=out.index,dtype=float)).where(lambda x: x > 0)
     out["valuation_n"] = pd.concat([percentile(pe,False),percentile(pb,False)],axis=1).mean(axis=1)

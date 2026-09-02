@@ -20,10 +20,35 @@ def _rename(frame: pd.DataFrame, aliases: dict[str, list[str]]) -> pd.DataFrame:
     return frame.rename(columns=mapping)
 
 
+RETRYABLE_ERRORS = (TimeoutError, ConnectionError, OSError, socket.timeout)
+
+
+def fetch_with_retry(fn, *args, retries: int = 3, backoff: float = 2.0,
+                     base_delay: float = 1.0, label: str = "", **kwargs):
+    """Retry public-data calls that routinely fail on transient network hiccups.
+
+    Only network-level exceptions are retried; ValueError about incomplete
+    upstream fields is a real result and propagates immediately.
+    """
+    attempt = 0
+    while True:
+        try:
+            return fn(*args, **kwargs)
+        except (RETRYABLE_ERRORS, ValueError) as exc:
+            retryable = isinstance(exc, RETRYABLE_ERRORS)
+            attempt += 1
+            if not retryable or attempt > retries:
+                raise
+            delay = base_delay * (backoff ** (attempt - 1))
+            print(f"{label or 'fetch'} 第 {attempt}/{retries} 次失败({type(exc).__name__})，"
+                  f"{delay:.1f}s 后重试", flush=True)
+            time.sleep(delay)
+
+
 class AkshareProvider:
     def spot_sina(self) -> pd.DataFrame:
         import akshare as ak
-        frame = ak.stock_zh_a_spot()
+        frame = fetch_with_retry(ak.stock_zh_a_spot, label="新浪行情")
         frame = _rename(frame, {"code":["代码"],"name":["名称"],"price":["最新价"],
             "change":["涨跌幅"],"volume":["成交量"],"amount":["成交额"],
             "open":["今开","开盘"],"high":["最高"],"low":["最低"],"preclose":["昨收","昨日收盘"]})
@@ -38,7 +63,7 @@ class AkshareProvider:
 
     def spot(self) -> pd.DataFrame:
         import akshare as ak
-        frame = ak.stock_zh_a_spot_em()
+        frame = fetch_with_retry(ak.stock_zh_a_spot_em, label="东方财富行情")
         frame = _rename(frame, {
             "code": ["代码"], "name": ["名称"], "price": ["最新价"],
             "change": ["涨跌幅"], "volume": ["成交量"], "amount": ["成交额"],
@@ -59,13 +84,13 @@ class AkshareProvider:
     def trading_days(self) -> list[date]:
         """Return the exchange calendar using one small request."""
         import akshare as ak
-        frame = ak.tool_trade_date_hist_sina()
+        frame = fetch_with_retry(ak.tool_trade_date_hist_sina, label="交易日历")
         column = "trade_date" if "trade_date" in frame.columns else frame.columns[0]
         return [value.date() for value in pd.to_datetime(frame[column], errors="coerce").dropna()]
 
     def financial_report(self, report_date: str) -> pd.DataFrame:
         import akshare as ak
-        frame = ak.stock_yjbb_em(date=report_date)
+        frame = fetch_with_retry(ak.stock_yjbb_em, date=report_date, label=f"业绩报表 {report_date}")
         frame = _rename(frame, {
             "code": ["股票代码", "代码"], "name": ["股票简称", "名称"],
             "roe": ["净资产收益率", "净资产收益率(%)"],
@@ -92,7 +117,7 @@ class AkshareProvider:
         import akshare as ak
         for symbol in symbols:
             try:
-                frame = ak.stock_zh_a_hist(
+                frame = fetch_with_retry(ak.stock_zh_a_hist, retries=2, base_delay=0.8, label=f"{symbol} 历史",
                     symbol=symbol, period="daily",
                     start_date=start.strftime("%Y%m%d"), end_date=end.strftime("%Y%m%d"),
                     adjust="qfq")
@@ -217,23 +242,40 @@ class BaoStockProvider:
             for start, symbols in groups:
                 for symbol in symbols:
                     try:
-                        rs = bs.query_history_k_data_plus(
-                            self.exchange_code(symbol), fields,
-                            start_date=start.isoformat(), end_date=end.isoformat(),
-                            frequency="d", adjustflag="2")  # forward-adjusted
-                        if rs.error_code != "0":
-                            yield symbol, pd.DataFrame(), rs.error_msg
-                            continue
-                        rows = []
-                        while rs.error_code == "0" and rs.next():
-                            rows.append(rs.get_row_data())
-                        frame = pd.DataFrame(rows, columns=rs.fields)
+                        def _query():
+                            rs = bs.query_history_k_data_plus(
+                                self.exchange_code(symbol), fields,
+                                start_date=start.isoformat(), end_date=end.isoformat(),
+                                frequency="d", adjustflag="2")  # forward-adjusted
+                            if rs.error_code != "0":
+                                raise ConnectionError(f"BaoStock {rs.error_msg}")
+                            rows = []
+                            while rs.error_code == "0" and rs.next():
+                                rows.append(rs.get_row_data())
+                            return pd.DataFrame(rows, columns=rs.fields)
+                        frame = fetch_with_retry(_query, retries=1, base_delay=1.5, label=f"{symbol} BaoStock")
                         for col in ["open","high","low","close","preclose","volume","amount","turn","pctChg","peTTM","pbMRQ"]:
                             if col in frame: frame[col] = pd.to_numeric(frame[col], errors="coerce")
                         yield symbol, frame, None
                     except Exception as exc:
                         yield symbol, pd.DataFrame(), type(exc).__name__
                     time.sleep(delay)
+
+    def industries(self) -> pd.DataFrame:
+        """SW level-1 industry map for the whole market in one request."""
+        import baostock as bs
+        with self.session() as bs:
+            rs = bs.query_stock_industry()
+            if rs.error_code != "0":
+                raise ConnectionError(f"BaoStock 行业查询失败: {rs.error_msg}")
+            rows = []
+            while rs.error_code == "0" and rs.next():
+                rows.append(rs.get_row_data())
+            if not rows:
+                raise ConnectionError("BaoStock 行业查询返回空")
+            frame = pd.DataFrame(rows, columns=rs.fields)
+            frame["code"] = frame["code"].str.split(".").str[-1]
+            return frame[["code", "industry"]].rename(columns={"industry": "sw_industry"})
 
     def universe(self, day: date | None = None) -> pd.DataFrame:
         """Fallback universe when public realtime quote endpoints are unavailable."""

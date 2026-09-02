@@ -1,7 +1,11 @@
 import { createClient } from '@supabase/supabase-js'
 
-const supabaseUrl = 'https://ohnnjrbutzbkmjcdbpxt.supabase.co'
-const supabaseAnonKey = 'sb_publishable_C8gUyxsyjcE595ZEo4JanQ_QGiHKNF0'
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY
+
+if (!supabaseUrl || !supabaseAnonKey) {
+  throw new Error('缺少 VITE_SUPABASE_URL 或 VITE_SUPABASE_PUBLISHABLE_KEY')
+}
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
@@ -14,17 +18,4 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
       'x-client-info': 'my-vue-app/1.0.0'
     }
   }
-})
-
-// 监听认证状态变化
-supabase.auth.onAuthStateChange((event, session) => {
-  console.log('Supabase 认证状态变化:', event)
-  if (session) {
-    console.log('用户ID:', session.user.id)
-  }
-})
-
-console.log('Supabase 客户端创建成功:', {
-  url: supabaseUrl,
-  anonKey: supabaseAnonKey ? '已配置' : '未配置'
 })

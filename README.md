@@ -1,144 +1,81 @@
-# my-vue-app
+# Zhang Space
 
-## A 股量化分析看板
+Zhang Space 是一个基于 Vue 3 的个人数字空间，集合个人博客、真实财经资讯、A股量化投研、会员管理、家庭记账、Android App 数据观测、效率工具和私人资料库。
 
-“量化分析”页面是只读研究与决策辅助工具，不连接券商，也不执行交易。前端请求
-`/api/quant/dashboard`；后端未启动时会展示带有醒目标识的演示快照，演示内容不可用于投资决策。
+项目中的量化功能只用于研究和决策辅助，不连接券商、不自动交易，也不构成投资建议。
 
-后端位于 `quant-service/`，启动方式见该目录的 README。首次使用 Supabase 持久化持仓前执行：
+## 技术栈
 
-```sh
-supabase db push
-```
+- 前端：Vue 3、Vue Router、Vite、Supabase JavaScript SDK
+- 本地量化服务：FastAPI、Pandas、DuckDB、Parquet
+- 云端服务：Supabase Auth、Postgres、RLS、Storage、Edge Functions
+- 外部能力：财经数据源、DeepSeek API
 
-历史行情与特征应保存在后端 DuckDB/Parquet 中；Supabase 只保存用户持仓、自选与每日评分快照。
+## 功能概览
 
-本地首次使用：
+- 个人首页、博客和下载入口
+- 实时财经资讯、股票精确关联、新闻收藏和AI问答
+- A股投研驾驶舱、Top 30、专业选股、个股分析和持仓管理
+- 组合风险、交易复盘、研究笔记、预警中心和无未来数据回测
+- 烤鸭店会员档案、充值消费、订单和菜品管理
+- Android App 埋点、性能与事件观测
+- 家庭记账、效率工具和所有者私人资料库
 
-```sh
-npm run quant:sync     # 首次下载全市场数据并生成评分，耗时较长
-npm run dev            # 同时启动分析 API 与网站
-```
+完整页面说明见 [页面与功能手册](docs/PAGES_AND_FEATURES.md)。
 
-`npm run dev` 会先检查 `127.0.0.1:8000/health`：API 未运行时自动启动，退出 Vite 时一并关闭；
-如果 API 已由其他终端启动，则直接复用，不会重复占用 8000 端口。只调试前端时可运行
-`npm run dev:web`，但此时需要自行保证量化 API 已启动。
+## 快速启动
 
-页面只有在真实快照生成成功后才会移除 `DEMO` 标记。
-
-## 投资交易日记
-
-量化页的“交易复盘”支持记录买入、卖出、成交价格、数量、交易理由和复盘备注，
-并按移动平均成本估算已实现盈亏与卖出胜率。未登录或云端表尚未部署时记录保存在当前浏览器；
-登录且迁移完成后自动同步到 Supabase，并将本机已有记录迁移到云端。
-
-首次启用云端交易日记需要执行：
-
-```sh
-supabase db push
-```
-
-交易日记只记录用户手工输入的交易，不连接券商，也不会自动执行交易。
-
-## 投研增强功能
-
-量化页还包含以下研究工具：
-
-- 组合风险分析：行业暴露、单股集中度、加权历史波动/回撤和盈亏贡献。
-- 统一预警中心：管理评分、排名、均线、风险、持仓降级和相关资讯规则。
-- 个股研究笔记：保存投资逻辑、反证、买卖条件和下次复查日期。
-- 可解释评分变化：按历史盘后快照展示评分增减、置信度和当日原因。
-- 回测实验室：调整持股数量、评分/置信度门槛、行业上限和交易费用，展示年化收益、波动与夏普比率。
-- 财报与估值历史：展示最近报告期的营收、利润、ROE，并结合当前 PE/PB 与历史估值因子评分辅助判断。
-
-个股研究笔记需要 `202608220002_quant_research_notes.sql` 迁移；交易日记需要
-`202608220001_quant_trade_journal.sql` 迁移。执行 `supabase db push` 可一次部署。
-
-组合波动采用持仓权重与个股历史波动的线性压力近似。由于当前快照不包含完整的股票间收益协方差，
-页面不会伪造精确相关矩阵或精确组合 VaR。
-
-`npm run quant:sync` 会在本地快照通过安全门后自动发布到 Supabase；如果发布配置缺失或
-发布失败，命令会以失败状态退出，不会只同步本地后假装成功。无需再单独执行发布命令。
-
-## 智能投研驾驶舱
-
-量化页默认展示个人驾驶舱。登录用户可跨设备同步自选股与持仓，查看盘后评分、Top 30、
-均线和风险变化信号，并基于服务端可信数据生成 DeepSeek 研究简报。资讯页会使用股票代码或
-公司全称进行精确关联，不使用模糊简称推断。
-
-上线前执行最新迁移并重新部署两个 Edge Function：
-
-```sh
-supabase db push
-supabase functions deploy financial-news
-supabase functions deploy deepseek-chat
-```
-
-随后重新运行 `npm run quant:sync`。第一次新快照用于建立比较基线，从第二个交易日快照开始
-产生评分、排名、均线和风险变化信号。预警仅在站内展示，不发送邮件、短信，也不连接券商。
-
-## DeepSeek AI 问答
-
-资讯页通过 Supabase Edge Function 调用 DeepSeek，API Key 不会进入浏览器代码。
-
-首次部署时，在 Supabase 项目中设置 DeepSeek 密钥、网站所有者的 Supabase User ID，并部署函数：
-
-```sh
-supabase secrets set DEEPSEEK_API_KEY=你的密钥
-supabase secrets set AI_ALLOWED_USER_ID=你的Supabase用户ID
-supabase functions deploy deepseek-chat
-```
-
-User ID 可在 Supabase 控制台的 Authentication → Users 中找到。使用 UUID 格式的 User ID，
-不要填写邮箱。函数会在服务端验证登录令牌，并只允许该 User ID 调用 DeepSeek。
-
-## 每日 AI 配额
-
-AI 每天最多调用 10 次，按 Asia/Shanghai（北京时间）的自然日重置。计数保存在
-`ai_daily_usage` 表中，并通过服务端数据库函数原子更新，浏览器无法绕过。
-
-部署函数前，需要先执行数据库迁移：
-
-```sh
-supabase db push
-supabase functions deploy deepseek-chat
-```
-
-不要把真实 API Key 写入 `.env`、Vue 文件或提交到 Git。
-
-This template should help get you started developing with Vue 3 in Vite.
-
-## Recommended IDE Setup
-
-[VS Code](https://code.visualstudio.com/) + [Vue (Official)](https://marketplace.visualstudio.com/items?itemName=Vue.volar) (and disable Vetur).
-
-## Recommended Browser Setup
-
-- Chromium-based browsers (Chrome, Edge, Brave, etc.):
-  - [Vue.js devtools](https://chromewebstore.google.com/detail/vuejs-devtools/nhdogjmejiglipccpnnnanhbledajbpd) 
-  - [Turn on Custom Object Formatter in Chrome DevTools](http://bit.ly/object-formatters)
-- Firefox:
-  - [Vue.js devtools](https://addons.mozilla.org/en-US/firefox/addon/vue-js-devtools/)
-  - [Turn on Custom Object Formatter in Firefox DevTools](https://fxdx.dev/firefox-devtools-custom-object-formatters/)
-
-## Customize configuration
-
-See [Vite Configuration Reference](https://vite.dev/config/).
-
-## Project Setup
+环境要求：Node.js `^20.19.0` 或 `>=22.12.0`，以及可用的 Python 环境。首次安装：
 
 ```sh
 npm install
-```
-
-### Compile and Hot-Reload for Development
-
-```sh
 npm run dev
 ```
 
-### Compile and Minify for Production
+`npm run dev` 会同时启动网站（通常为 `http://127.0.0.1:5173`）和量化 API（`http://127.0.0.1:8000`）。只调试前端可使用 `npm run dev:web`，但量化详情、选股、回测等功能需要自行启动 `npm run quant:server`。
+
+首次生成真实量化快照：
 
 ```sh
-npm run build
+npm run quant:sync
 ```
+
+后端或正式快照不可用时，量化页会明确显示演示模式；演示数据不可用于投资决策。
+
+## 常用命令
+
+| 命令 | 用途 |
+| --- | --- |
+| `npm run dev` | 同时启动网站和量化API |
+| `npm run dev:web` | 只启动Vite前端 |
+| `npm run quant:server` | 只启动FastAPI量化服务 |
+| `npm run quant:sync` | 增量同步行情、评分、生成信号并发布Supabase |
+| `npm run quant:db:init` | 初始化或检查本地DuckDB |
+| `npm run quant:deepseek:configure` | 配置DeepSeek服务端密钥 |
+| `npm run build` | 生成前端生产构建 |
+| `npm run test` | 运行前端单元测试 |
+| `npm run test:python` | 从仓库根目录运行量化服务测试 |
+| `npm run test:all` | 依次运行前端测试、Python测试和生产构建 |
+| `npm run preview` | 本地预览生产构建 |
+
+## 文档导航
+
+- [页面与功能手册](docs/PAGES_AND_FEATURES.md)：每个页面有什么功能、谁能访问、数据从哪里来
+- [系统架构](docs/ARCHITECTURE.md)：前后端、Supabase和量化流水线如何协作
+- [数据与接口](docs/DATA_AND_APIS.md)：接口、数据表、RPC和存储边界
+- [运行维护](docs/OPERATIONS.md)：安装、启动、同步、部署和故障排查
+- [后续路线图](docs/ROADMAP.md)：值得继续发展的功能与实施顺序
+- [项目结构审计与质量优化说明](docs/PROJECT_AUDIT_AND_OPTIMIZATION.md)：本轮问题、修改、部署和验收记录
+- [项目历史快照](PROJECT_GUIDE.md)：2026-08-08容量和线上状态记录
+- [Android埋点说明](docs/APP_TELEMETRY.md)
+- [阿里云部署说明](docs/ALIYUN_DEPLOYMENT.md)
+- [Supabase设置说明](SUPABASE_SETUP.md)
+- [量化服务说明](quant-service/README.md)
+
+## 数据与安全原则
+
+- 浏览器只使用Supabase公开客户端密钥，不保存Service Role Key或第三方API密钥。
+- 用户持仓、自选、交易日记、研究笔记等数据由RLS限制为本人访问。
+- 历史行情和全市场分析保存在本地DuckDB/Parquet；Supabase保存网站需要的公开快照和用户状态。
+- 回测只使用当日已经保存的评分，并最早在下一交易日模拟成交；短样本结果不会年化。
+- 执行数据库迁移前先阅读 [运行维护](docs/OPERATIONS.md)，不要把真实密钥提交到Git。

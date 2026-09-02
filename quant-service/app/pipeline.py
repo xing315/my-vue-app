@@ -10,12 +10,15 @@ import numpy as np
 import pandas as pd
 from collections import defaultdict
 
+from .config import (MIN_AVG_AMOUNT_20, MIN_COVERAGE, MIN_HISTORY_DAYS, MODEL_VERSION,
+                     param_fingerprint)
 from .indicators import dimension_scores, history_features
 from .providers import AkshareProvider, BaoStockProvider, latest_expected_report_day
 from .scoring import score_stock, suggested_position
 
 TZ = ZoneInfo("Asia/Shanghai")
-MODEL_VERSION = "cn-equity-v1.1"
+
+INDEX_WATCHLIST = ("上证指数", "沪深300", "中证500", "中证1000", "创业板指")
 
 def configure_network():
     """Public data endpoints often fail through a macOS HTTP proxy.
@@ -54,6 +57,99 @@ def cached_financial(raw: Path, report_day: str) -> tuple[pd.DataFrame, str] | N
     except (OSError, ValueError, TypeError):
         return None
 
+def quarter_end_days(report_day: str, count: int = 8) -> list[str]:
+    """Report-period keys (YYYYMMDD) ending at `report_day` and stepping back quarters."""
+    year, month = int(report_day[:4]), int(report_day[4:6])
+    result: list[str] = []
+    while len(result) < count:
+        if month <= 3: end = f"{year}0331"
+        elif month <= 6: end = f"{year}0630"
+        elif month <= 9: end = f"{year}0930"
+        else: end = f"{year}1231"
+        if end not in result: result.append(end)
+        month -= 3
+        if month < 1: month += 12; year -= 1
+    return result
+
+def collect_financial_history(ak: AkshareProvider, raw: Path, report_day: str, current: pd.DataFrame | None) -> int:
+    """Bulk-fetch the last 8 reporting quarters once each, cached per quarter."""
+    directory = raw / "financial_history"; directory.mkdir(parents=True, exist_ok=True)
+    fetched = 0
+    for report in quarter_end_days(report_day, 8):
+        target = directory / f"{report}.parquet"
+        if target.exists(): continue
+        if report == report_day and current is not None and not current.empty:
+            current.to_parquet(target, index=False); continue
+        try:
+            frame = ak.financial_report(report)
+            if frame.empty:
+                print(f"财务历史 {report}: 空数据，跳过", flush=True); continue
+            frame.to_parquet(target, index=False); fetched += 1
+            print(f"财务历史 {report}: {len(frame)} 条", flush=True)
+        except Exception as exc:
+            print(f"财务历史 {report} 拉取失败: {error_detail(exc)}", flush=True)
+    return fetched
+
+def refresh_industry_map(provider: BaoStockProvider, raw: Path, max_age_days: int = 7) -> pd.DataFrame:
+    """SW level-1 industry map, refreshed weekly; last good copy survives outages."""
+    path = raw / "industry_map.parquet"
+    if path.exists():
+        age = date.today() - date.fromtimestamp(path.stat().st_mtime)
+        if age.days < max_age_days:
+            return pd.read_parquet(path)
+    try:
+        frame = provider.industries()
+        frame.to_parquet(path, index=False)
+        print(f"行业映射更新: {len(frame)} 只", flush=True)
+        return frame
+    except Exception as exc:
+        print(f"行业映射更新失败，沿用旧版: {error_detail(exc)}", flush=True)
+        return pd.read_parquet(path) if path.exists() else pd.DataFrame(columns=["code", "sw_industry"])
+
+def refresh_indices(ak: AkshareProvider, raw: Path) -> dict:
+    """Close snapshot for a few headline indices; market cards should not need demo data."""
+    path = raw / "indices.json"
+    try:
+        import akshare as ak_real
+        frame = ak_real.stock_zh_index_spot_em(symbol="沪深重要指数")
+        rows = []
+        for row in frame.to_dict("records"):
+            name = str(row.get("名称") or "")
+            if name not in INDEX_WATCHLIST: continue
+            rows.append({"name": name, "code": str(row.get("代码") or ""),
+                "price": finite(row.get("最新价")), "change": finite(row.get("涨跌幅"))})
+        if rows:
+            payload = {"fetchedAt": datetime.now(TZ).isoformat(), "indices": rows}
+            path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            return payload
+    except Exception as exc:
+        print(f"指数快照获取失败: {error_detail(exc)}", flush=True)
+    if path.exists():
+        try: return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError): pass
+    return {"fetchedAt": None, "indices": []}
+
+def backfill_valuations(spot: pd.DataFrame, raw: Path, source: str) -> tuple[pd.DataFrame, bool]:
+    """When the live source lacks PE/PB (e.g. Sina), restore them from the last
+    good snapshot so valuation factors do not silently die on fallback days."""
+    valuation_cols = ["pe", "pb", "market_cap", "float_cap"]
+    needed = [col for col in ("pe", "pb") if col not in spot or spot[col].isna().all()]
+    if not needed: return spot, False
+    previous_path = raw / "spot.parquet"
+    if not previous_path.exists(): return spot, False
+    try:
+        previous = pd.read_parquet(previous_path)
+    except Exception:
+        return spot, False
+    if "pe" not in previous or previous["pe"].notna().sum() == 0:
+        return spot, False
+    for col in valuation_cols:
+        if col not in previous.columns: continue
+        filled = previous[["code", col]].dropna().drop_duplicates("code")
+        spot = spot.drop(columns=[col], errors="ignore").merge(filled, on="code", how="left")
+    print("行情来源缺少估值字段，已用上一快照回填 pe/pb/市值", flush=True)
+    return spot, True
+
 def reasons(row) -> tuple[str, str]:
     positives, risks = [], []
     if row.quality_n >= .7: positives.append("盈利质量位于全市场较高分位")
@@ -86,6 +182,55 @@ def append_spot_bar(path: Path, row, trading_day: date) -> bool:
     combined.to_parquet(path,index=False)
     return True
 
+def financial_trends(history_dir: Path, symbols: list[str]) -> pd.DataFrame:
+    """Per-symbol multi-quarter aggregates: ROE year-over-year trend, margin
+    change and revenue-growth stability from the cached quarterly bulk files."""
+    files = sorted((history_dir).glob("*.parquet"))
+    if not files:
+        return pd.DataFrame(columns=["code", "roe_trend", "margin_change", "revenue_growth_std", "quarters_available"])
+    frames = []
+    for path in files:
+        try:
+            frame = pd.read_parquet(path, columns=["code", "report_date", "roe", "gross_margin", "revenue_growth"])
+            frame["report_date"] = frame["report_date"].astype(str).str[:8]
+            frames.append(frame)
+        except Exception:
+            continue
+    if not frames:
+        return pd.DataFrame(columns=["code", "roe_trend", "margin_change", "revenue_growth_std", "quarters_available"])
+    all_quarters = pd.concat(frames, ignore_index=True)
+    all_quarters["roe"] = pd.to_numeric(all_quarters["roe"], errors="coerce")
+    all_quarters["gross_margin"] = pd.to_numeric(all_quarters["gross_margin"], errors="coerce")
+    all_quarters["revenue_growth"] = pd.to_numeric(all_quarters["revenue_growth"], errors="coerce")
+    all_quarters = all_quarters.dropna(subset=["report_date"]).drop_duplicates(["code", "report_date"])
+    all_quarters = all_quarters[all_quarters["code"].isin(set(symbols))]
+    if all_quarters.empty:
+        return pd.DataFrame(columns=["code", "roe_trend", "margin_change", "revenue_growth_std", "quarters_available"])
+    all_quarters = all_quarters.sort_values(["code", "report_date"])
+    grouped = all_quarters.groupby("code")
+    latest_quarter = grouped.tail(1).set_index("code")
+    result = pd.DataFrame(index=latest_quarter.index)
+    result["quarters_available"] = grouped.size()
+    # 同期（4 个报告期之前）的 ROE、上一期毛利率、近 4 期营收增速波动
+    def value_n_quarters_ago(stock: pd.DataFrame, n: int, column: str):
+        if len(stock) <= n or pd.isna(stock[column].iloc[-1 - n]): return np.nan
+        return stock[column].iloc[-1 - n]
+    trends = []
+    margins = []
+    growth_stds = []
+    for _, stock in grouped:
+        trends.append(value_n_quarters_ago(stock, 4, "roe"))
+        margins.append(value_n_quarters_ago(stock, 1, "gross_margin"))
+        growth_stds.append(stock["revenue_growth"].tail(4).std())
+    trend_frame = pd.DataFrame({
+        "roe_year_ago": pd.Series(trends, index=grouped.size().index),
+        "margin_prev": pd.Series(margins, index=grouped.size().index),
+        "revenue_growth_std": pd.Series(growth_stds, index=grouped.size().index)})
+    result = result.join(trend_frame)
+    result["roe_trend"] = latest_quarter["roe"] - result["roe_year_ago"]
+    result["margin_change"] = latest_quarter["gross_margin"] - result["margin_prev"]
+    return result.reset_index().rename(columns={"index": "code"})
+
 def collect(data_root: Path, limit: int | None = None) -> Path:
     configure_network()
     raw = data_root / "raw"; history_dir = raw / "history"
@@ -104,6 +249,7 @@ def collect(data_root: Path, limit: int | None = None) -> Path:
             spot = provider.universe(); spot_source = "BaoStock"
     spot = spot[spot.code.str.match(r"^[036]\d{5}$")].drop_duplicates("code")
     if limit: spot = spot.head(limit)
+    spot, valuation_backfilled = backfill_valuations(spot, raw, spot_source)
     report_day = latest_expected_report_day(date.today())
     financial_cache = cached_financial(raw, report_day)
     if financial_cache:
@@ -119,6 +265,9 @@ def collect(data_root: Path, limit: int | None = None) -> Path:
             financial_source = "Sina" if not financial.empty else "unavailable"
     spot.to_parquet(raw / "spot.parquet", index=False)
     financial.to_parquet(raw / "financial.parquet", index=False)
+    history_quarters = collect_financial_history(ak, raw, report_day,
+        financial if financial_source.startswith("AKShare") else None)
+    industry_map = refresh_industry_map(provider, raw)
     symbols = spot.code.tolist(); today=date.today()
     try:
         days=[day for day in ak.trading_days() if day <= today]
@@ -194,13 +343,15 @@ def collect(data_root: Path, limit: int | None = None) -> Path:
             succeeded, failures = save_histories(grouped(ak.history_many_sina), history_source)
     if succeeded == 0:
         raise ConnectionError("两个历史行情源均不可用，未发布评分快照")
-    (raw / "collection-meta.json").write_text(json.dumps({"collectedAt":datetime.now(TZ).isoformat(),"reportDate":report_day,"symbols":len(symbols),"failures":failures,"spotSource":spot_source,"financialSource":financial_source,"historySource":history_source},ensure_ascii=False,indent=2),encoding="utf-8")
+    indices = refresh_indices(ak, raw)
+    (raw / "collection-meta.json").write_text(json.dumps({"collectedAt":datetime.now(TZ).isoformat(),"reportDate":report_day,"symbols":len(symbols),"failures":failures,"spotSource":spot_source,"financialSource":financial_source,"historySource":history_source,"valuationBackfilled":valuation_backfilled,"financialHistoryQuarters":history_quarters,"industryMapRows":len(industry_map),"indices":indices},ensure_ascii=False,indent=2),encoding="utf-8")
     return raw
 
-def build(data_root: Path, min_coverage: float = .75) -> Path:
+def build(data_root: Path, min_coverage: float = MIN_COVERAGE) -> Path:
     raw=data_root/"raw"; history_dir=raw/"history"
     spot=pd.read_parquet(raw/"spot.parquet"); financial=pd.read_parquet(raw/"financial.parquet")
     meta=json.loads((raw/"collection-meta.json").read_text(encoding="utf-8"))
+    trends = financial_trends(raw / "financial_history", spot.code.tolist())
     features=[]
     for symbol in spot.code:
         path=history_dir/f"{symbol}.parquet"
@@ -209,16 +360,25 @@ def build(data_root: Path, min_coverage: float = .75) -> Path:
     coverage=len(history)/max(1,len(spot))
     if coverage < min_coverage: raise RuntimeError(f"历史数据覆盖率 {coverage:.1%} 低于发布阈值 {min_coverage:.1%}")
     merged=spot.merge(financial,on="code",how="left",suffixes=("","_fin")).merge(history,on="code",how="left")
+    if not trends.empty:
+        merged=merged.merge(trends,on="code",how="left")
     for target, fallback in [("price","history_price"),("change","history_change"),("turnover","history_turnover"),("pe","history_pe"),("pb","history_pb")]:
         if fallback in merged:
             merged[target] = pd.to_numeric(merged.get(target),errors="coerce").fillna(merged[fallback])
+    industry_map = raw / "industry_map.parquet"
+    if industry_map.exists():
+        mapping = pd.read_parquet(industry_map)
+        mapping = mapping[mapping["sw_industry"].astype(str).str.strip() != ""]
+        merged = merged.drop(columns=["sw_industry"], errors="ignore").merge(mapping, on="code", how="left")
+        has_map = merged["sw_industry"].notna()
+        merged.loc[has_map, "industry"] = merged.loc[has_map, "sw_industry"]
     scored=dimension_scores(merged)
     published=[]
     for row in scored.itertuples():
         exclusions=[]; name=str(row.name)
         if "ST" in name.upper() or "退" in name: exclusions.append("ST或退市风险")
-        if getattr(row,"history_days",0)<240: exclusions.append("上市或有效历史不足一年")
-        if finite(getattr(row,"avg_amount_20",None),0)<20_000_000: exclusions.append("流动性过低")
+        if getattr(row,"history_days",0)<MIN_HISTORY_DAYS: exclusions.append("上市或有效历史不足一年")
+        if finite(getattr(row,"avg_amount_20",None),0)<MIN_AVG_AMOUNT_20: exclusions.append("流动性过低")
         if not getattr(row,"trading",True): exclusions.append("当前停牌")
         dims={k:finite(getattr(row,f"{k}_n",None),0) for k in ("quality","growth","valuation","trend","risk","liquidity")}
         completeness=sum(finite(getattr(row,c,None)) is not None for c in ("roe","revenue_growth","profit_growth","pe","pb","return_1y","volatility","avg_amount_20"))/8
@@ -232,21 +392,29 @@ def build(data_root: Path, min_coverage: float = .75) -> Path:
           "cashflowPerShare":finite(getattr(row,"cashflow_ps",None)),"return1y":finite(getattr(row,"return_1y",None)),
           "maxDrawdown":finite(getattr(row,"max_drawdown",None)),"volatility":finite(getattr(row,"volatility",None)),
           "ma20Ratio":finite(getattr(row,"ma20_ratio",None)),"ma60Ratio":finite(getattr(row,"ma60_ratio",None)),
-          "averageAmount20":finite(getattr(row,"avg_amount_20",None))}
+          "averageAmount20":finite(getattr(row,"avg_amount_20",None)),
+          "roeTrend":finite(getattr(row,"roe_trend",None)),"marginChange":finite(getattr(row,"margin_change",None)),
+          "revenueGrowthStd":finite(getattr(row,"revenue_growth_std",None))}
         published.append({"code":row.code,"name":name,"industry":industry,"price":finite(row.price,0),"change":finite(getattr(row,"change",0),0),"score":result.score,"confidence":result.confidence,
           "quality":round(dims["quality"]*25),"growth":round(dims["growth"]*20),"valuation":round(dims["valuation"]*20),"trend":round(dims["trend"]*15),"risk":round(dims["risk"]*10),"liquidity":round(dims["liquidity"]*10),"position":list(pos),"pe":finite(getattr(row,"pe",None)),"pb":finite(getattr(row,"pb",None)),"reportDate":str(getattr(row,"report_date","")),"reason":reason,"counter":counter,"flags":exclusions})
         published[-1]["metrics"] = metrics
     published.sort(key=lambda x:(x["score"],x["confidence"]),reverse=True)
     eligible=[s for s in published if not s["flags"]]
     changes=pd.to_numeric(spot.change,errors="coerce")
+    breadth=round(float((changes>0).mean()*100)) if len(changes) else 0
     pe_rank=pd.to_numeric(spot.get("pe"),errors="coerce").rank(pct=True).median()
     valuation=round(float(pe_rank*100)) if pd.notna(pe_rank) else 0
+    risk_level = "谨慎" if breadth <= 40 else "积极" if breadth >= 60 else "中性"
+    indices_meta = meta.get("indices") or {}
     release_mode="live" if len(spot)>=1000 else "preview"
     payload={"mode":release_mode,"updatedAt":datetime.now(TZ).isoformat(),"modelVersion":MODEL_VERSION,
-      "market":{"indices":[],"breadth":round(float((changes>0).mean()*100)),"valuation":valuation,"risk":"中性"},
+      "paramFingerprint":param_fingerprint(),
+      "market":{"indices":indices_meta.get("indices",[]),"breadth":breadth,"valuation":valuation,"risk":risk_level},
       "stocks":published,
       "validation":{"annualReturn":0,"maxDrawdown":0,"winRate":0,"excessReturn":0,"period":"滚动回测待生成"},
-      "sources":[{"name":meta.get("historySource","历史行情"),"state":"ready","detail":f"复权日线覆盖 {coverage:.1%}"},{"name":meta.get("financialSource","财务数据"),"state":"ready","detail":f"行情来源 {meta.get('spotSource','unknown')}"},{"name":"数据质量","state":"ready","detail":f"已评分 {len(published)} 只"}]}
+      "sources":[{"name":meta.get("historySource","历史行情"),"state":"ready","detail":f"复权日线覆盖 {coverage:.1%}"},{"name":meta.get("financialSource","财务数据"),"state":"ready","detail":f"行情来源 {meta.get('spotSource','unknown')}；财务历史 {meta.get('financialHistoryQuarters',0)} 个新增报告期"},{"name":"数据质量","state":"ready","detail":f"已评分 {len(published)} 只"}]}
+    if meta.get("valuationBackfilled"):
+        payload["sources"].append({"name":"估值数据","state":"degraded","detail":"行情源当日缺少 pe/pb，已回填上一快照估值"})
     target=data_root/"latest-dashboard.json"
     previous_payload=None
     if target.exists():
@@ -255,25 +423,62 @@ def build(data_root: Path, min_coverage: float = .75) -> Path:
     from .recommendations import build_recommendations
     payload["recommendations"] = build_recommendations(data_root, payload)
     from .signals import build_signal_events
-    payload["signals"] = build_signal_events(payload, previous_payload)
+    from .local_db import recent_signal_events, append_signal_events
+    recent = recent_signal_events(data_root, days=10)
+    recent_keys = {(event.get("symbol"), event.get("signal_type"), str(event.get("trade_date") or "")[:10]) for event in recent}
+    payload["signals"] = build_signal_events(payload, previous_payload, recent_events=recent)
+    fresh = [event for event in payload["signals"] if (event["symbol"], event["signal_type"], event["trade_date"][:10]) not in recent_keys]
+    append_signal_events(data_root, fresh)
     temp=data_root/"latest-dashboard.json.tmp"
     temp.write_text(json.dumps(payload,ensure_ascii=False,indent=2),encoding="utf-8"); os.replace(temp,target)
     from .local_db import update_database
     try:
-        db_result=update_database(data_root,payload,meta)
+        db_result=update_database(data_root,payload,meta,risk_events=payload["signals"])
     except Exception as exc:
         if "Conflicting lock" not in str(exc): raise
         db_result={"status":"skipped","reason":"DuckDB 正被 DBeaver 占用"}
         print("DuckDB 正被 DBeaver 占用，本次跳过本地表写入；JSON 与线上发布继续",flush=True)
+    # 评分快照入库后，用当前积累的真实快照历史滚动回测一次，替换 validation 占位符
+    try:
+        update_validation_with_backtest(data_root, target)
+    except Exception as exc:
+        print(f"validation 滚动回测失败，保留占位: {error_detail(exc)}", flush=True)
     print(f"published {target}: {len(published)} scored, {len(eligible)} eligible")
     print(f"DuckDB updated: {db_result}",flush=True)
     return target
 
+def update_validation_with_backtest(data_root: Path, target: Path) -> None:
+    from .backtest import run_walk_forward
+    from .local_db import record_backtest_run
+    result = run_walk_forward(data_root, initial_cash=100_000, days=365)
+    payload = json.loads(target.read_text(encoding="utf-8"))
+    if result.get("status") in ("complete", "provisional"):
+        payload["validation"] = {"annualReturn": result.get("annualizedReturn") or 0,
+            "maxDrawdown": result.get("maxDrawdown") or 0, "winRate": result.get("winRate") or 0,
+            "excessReturn": result.get("excessReturn") or 0, "sharpe": result.get("sharpe"),
+            "benchmarkReturn": result.get("benchmarkReturn"),
+            "period": f"{result.get('startDate')} ~ {result.get('endDate')}（{result.get('availableDays')} 个评分交易日）",
+            "status": result["status"], "message": result.get("message")}
+        record_backtest_run(data_root, result, {"trigger": "pipeline", "initialCash": 100_000, "days": 365,
+            "holdings": 5, "minScore": 70, "minConfidence": 70}, strategy_name="pipeline_daily")
+    else:
+        payload["validation"] = {"annualReturn": 0, "maxDrawdown": 0, "winRate": 0, "excessReturn": 0,
+            "period": "滚动回测待生成", "status": "insufficient",
+            "availableDays": result.get("availableDays", 0), "requiredDays": result.get("requiredDays", 200),
+            "message": result.get("message")}
+    temp = target.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temp, target)
+
 def main():
     parser=argparse.ArgumentParser(description="A股盘后数据与评分流水线")
-    parser.add_argument("command",choices=["collect","build","db-init","publish","all"]); parser.add_argument("--data-root",default="data")
-    parser.add_argument("--limit",type=int); parser.add_argument("--min-coverage",type=float,default=.75)
+    parser.add_argument("command",choices=["collect","build","db-init","publish","all","factor-ic"]); parser.add_argument("--data-root",default="data")
+    parser.add_argument("--limit",type=int); parser.add_argument("--min-coverage",type=float,default=MIN_COVERAGE)
     args=parser.parse_args(); root=Path(args.data_root)
+    if args.command == "factor-ic":
+        from .factor_lab import run_factor_ic
+        print(json.dumps(run_factor_ic(root), ensure_ascii=False, indent=2))
+        return
     if args.command in ("collect","all"): collect(root,args.limit)
     if args.command in ("build","all"): build(root,args.min_coverage)
     if args.command == "db-init":

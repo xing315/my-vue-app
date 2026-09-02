@@ -7,7 +7,8 @@ import html
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from .scoring import rating_for
 from .backtest import run_walk_forward
@@ -18,12 +19,20 @@ app.add_middleware(CORSMiddleware,
     allow_methods=["GET"], allow_headers=["*"])
 DATA_ROOT = Path(os.getenv("QUANT_DATA_ROOT", "data"))
 
+@app.exception_handler(HTTPException)
+async def http_error(_request: Request, exc: HTTPException):
+    message = str(exc.detail)
+    return JSONResponse(status_code=exc.status_code, content={"detail": message, "error": {
+        "code": f"HTTP_{exc.status_code}", "message": message, "retryable": exc.status_code >= 500}})
+
 def _now(): return datetime.now(ZoneInfo("Asia/Shanghai")).isoformat()
 
-def _live_quotes() -> list[dict]:
+def _live_quotes(symbols: list[str]) -> list[dict]:
     import akshare as ak
+    if not symbols:
+        return []
     frame = ak.stock_zh_a_spot_em()
-    wanted = frame[frame["代码"].isin(["600036", "000333", "600519", "300750", "002594"])]
+    wanted = frame[frame["代码"].isin(symbols)]
     return [{"code": str(r["代码"]), "price": float(r["最新价"]),
              "change": float(r["涨跌幅"]), "quoteAt": _now()} for _, r in wanted.iterrows()]
 
@@ -106,20 +115,33 @@ def financial_news(symbols: str = ""):
     sources = "+".join(filter(None, ["东方财富个股资讯" if company_items else "", source]))
     return {"mode":"live","fetchedAt":_now(),"source":sources,"items":merged[:180]}
 
+DEFAULT_INTRADAY_SYMBOLS = ["600036", "000333", "600519", "300750", "002594"]
+
 @app.get("/api/quant/dashboard")
-def dashboard():
-    """Serve an audited daily snapshot, enriching only intraday quote fields."""
+def dashboard(symbols: str = ""):
+    """Serve an audited daily snapshot, enriching only intraday quote fields.
+
+    `symbols` narrows the intraday refresh to what the current user actually
+    holds or watches; without it only the default showcase list is refreshed.
+    """
     snapshot = DATA_ROOT / "latest-dashboard.json"
     if not snapshot.exists():
-        return {"mode":"unavailable","updatedAt":_now(),"modelVersion":"cn-equity-v1.0",
+        now = _now()
+        return {"mode":"unavailable","dataMode":"unavailable","updatedAt":now,"asOfDate":None,
+          "liveQuoteTime":None,"modelVersion":"cn-equity-v1.0",
           "market":{"indices":[],"breadth":0,"valuation":0,"risk":"数据不足"},"stocks":[],
           "validation":{"annualReturn":0,"maxDrawdown":0,"winRate":0,"excessReturn":0,"period":"尚未完成滚动回测"},
           "sources":[{"name":"分析快照","state":"offline","detail":"尚未生成盘后评分"}]}
-    payload = json.loads(snapshot.read_text(encoding="utf-8")); payload["mode"] = "live"
+    payload = json.loads(snapshot.read_text(encoding="utf-8")); payload["mode"] = "live"; payload["dataMode"] = "official"
+    payload["asOfDate"] = str(payload.get("updatedAt", ""))[:10] or None
+    payload["liveQuoteTime"] = None
+    wanted = [value for value in symbols.split(",") if re.fullmatch(r"[036]\d{5}", value or "")][:50]
     try:
-        quotes = {q["code"]: q for q in _live_quotes()}
+        quotes = {q["code"]: q for q in _live_quotes(wanted or DEFAULT_INTRADAY_SYMBOLS)}
         for stock in payload.get("stocks", []):
             if stock["code"] in quotes: stock.update(quotes[stock["code"]])
+        payload["liveQuoteSymbols"] = wanted or DEFAULT_INTRADAY_SYMBOLS
+        payload["liveQuoteAt"] = _now(); payload["liveQuoteTime"] = payload["liveQuoteAt"]
     except Exception as exc:
         payload.setdefault("sources", []).append({"name":"AKShare盘中行情","state":"offline","detail":type(exc).__name__})
     for stock in payload.get("stocks", []): stock["rating"] = rating_for(int(stock["score"]))
@@ -133,11 +155,86 @@ def backtest(initial_cash: float = Query(100_000, ge=10_000, le=10_000_000),
              min_confidence: int = Query(70, ge=0, le=100),
              max_per_industry: int = Query(2, ge=1, le=10),
              commission_rate: float = Query(0.0003, ge=0, le=0.01),
-             stamp_tax_rate: float = Query(0.0005, ge=0, le=0.01)):
+             stamp_tax_rate: float = Query(0.0005, ge=0, le=0.01),
+             record: bool = Query(False)):
     """Auditable walk-forward simulation based only on persisted score snapshots."""
-    return run_walk_forward(DATA_ROOT, initial_cash=initial_cash, days=days, holdings=holdings,
+    result = run_walk_forward(DATA_ROOT, initial_cash=initial_cash, days=days, holdings=holdings,
         min_score=min_score, min_confidence=min_confidence, max_per_industry=max_per_industry,
         commission_rate=commission_rate, stamp_tax_rate=stamp_tax_rate)
+    if record and result.get("status") != "insufficient":
+        from .local_db import record_backtest_run
+        parameters = {"trigger": "api", "initialCash": initial_cash, "days": days, "holdings": holdings,
+            "minScore": min_score, "minConfidence": min_confidence, "maxPerIndustry": max_per_industry,
+            "commissionRate": commission_rate, "stampTaxRate": stamp_tax_rate}
+        result["runId"] = record_backtest_run(DATA_ROOT, result, parameters)
+    return result
+
+@app.get("/api/quant/backtest/history")
+def backtest_history(limit: int = Query(20, ge=1, le=100)):
+    """Past backtest runs so parameter variants can be compared over time."""
+    from .local_db import recent_backtest_runs
+    return {"items": recent_backtest_runs(DATA_ROOT, limit=limit)}
+
+@app.get("/api/quant/factors/ic")
+def factor_ic(horizon: int = Query(5, ge=1, le=20)):
+    """Rank-IC effectiveness report for every scoring factor (cached per day+horizon)."""
+    global _factor_ic_cache
+    from .factor_lab import run_factor_ic
+    cache_key = (_now()[:10], horizon)
+    if _factor_ic_cache.get("key") != cache_key:
+        _factor_ic_cache["key"] = cache_key
+        _factor_ic_cache["value"] = run_factor_ic(DATA_ROOT, horizon=horizon)
+    return _factor_ic_cache["value"]
+
+_factor_ic_cache: dict = {}
+
+@app.get("/api/quant/pipeline/status")
+def pipeline_status():
+    """Read-only pipeline health panel: last sync, coverage, failures, validation state."""
+    from .local_db import connect_database
+    status: dict = {"dataRoot": str(DATA_ROOT)}
+    snapshot = DATA_ROOT / "latest-dashboard.json"
+    if snapshot.exists():
+        try:
+            payload = json.loads(snapshot.read_text(encoding="utf-8"))
+            status["snapshot"] = {"updatedAt": payload.get("updatedAt"), "mode": payload.get("mode"),
+                "modelVersion": payload.get("modelVersion"), "paramFingerprint": payload.get("paramFingerprint"),
+                "stockCount": len(payload.get("stocks", [])),
+                "validation": payload.get("validation"),
+                "sources": payload.get("sources", [])}
+        except (OSError, ValueError):
+            status["snapshot"] = None
+    meta_path = DATA_ROOT / "raw" / "collection-meta.json"
+    if meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            status["collection"] = {"collectedAt": meta.get("collectedAt"),
+                "spotSource": meta.get("spotSource"), "historySource": meta.get("historySource"),
+                "financialSource": meta.get("financialSource"), "symbols": meta.get("symbols"),
+                "failedCount": len(meta.get("failures", [])),
+                "valuationBackfilled": meta.get("valuationBackfilled", False),
+                "financialHistoryQuarters": meta.get("financialHistoryQuarters", 0),
+                "recentFailures": meta.get("failures", [])[:10]}
+        except (OSError, ValueError):
+            status["collection"] = None
+    try:
+        db = connect_database(DATA_ROOT)
+        try:
+            row = db.execute("""select started_at, completed_at, status, trade_date, expected_count,
+                                collected_count, failed_count, coverage, error_message
+                                from sync_runs order by started_at desc limit 1""").fetchone()
+            if row:
+                status["lastSyncRun"] = {"startedAt": str(row[0]), "completedAt": str(row[1]), "status": row[2],
+                    "tradeDate": str(row[3]), "expectedCount": row[4], "collectedCount": row[5],
+                    "failedCount": row[6], "coverage": row[7], "errorMessage": row[8]}
+            status["db"] = {"scoreDays": db.execute("select count(distinct trade_date) from daily_scores").fetchone()[0],
+                "backtestRuns": db.execute("select count(*) from backtest_runs").fetchone()[0],
+                "riskEvents": db.execute("select count(*) from risk_events").fetchone()[0]}
+        finally:
+            db.close()
+    except Exception as exc:
+        status["db"] = {"error": type(exc).__name__}
+    return status
 
 @app.get("/api/quant/screener")
 def screener(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100),
@@ -180,14 +277,11 @@ def _number(value):
     except (TypeError, ValueError):
         return None
 
-@app.get("/api/quant/stocks/{symbol}")
-def stock_detail(symbol: str):
-    """Serve one stock's locally-audited price and financial detail."""
+def _compute_stock_detail(symbol: str, cache_day: str):
+    """Heavy parquet + indicator computation; cached per symbol per day."""
     import math
     import pandas as pd
 
-    if not re.fullmatch(r"[036]\d{5}", symbol):
-        raise HTTPException(status_code=400, detail="股票代码格式错误")
     history_path = DATA_ROOT / "raw" / "history" / f"{symbol}.parquet"
     if not history_path.exists():
         raise HTTPException(status_code=404, detail="该股票暂无历史行情")
@@ -255,3 +349,15 @@ def stock_detail(symbol: str):
     }
     return {"symbol": symbol, "stock": stock, "stats": stats, "bars": bars,
             "financials": financial_rows, "dataScope": "本地已下载行情，最多近 900 个交易日；不代表上市以来"}
+
+_stock_detail_cache: dict = {}
+
+@app.get("/api/quant/stocks/{symbol}")
+def stock_detail(symbol: str):
+    """Serve one stock's locally-audited price and financial detail (cached per day)."""
+    if not re.fullmatch(r"[036]\d{5}", symbol):
+        raise HTTPException(status_code=400, detail="股票代码格式错误")
+    cache_day = _now()[:10]
+    if symbol not in _stock_detail_cache or _stock_detail_cache[symbol][0] != cache_day:
+        _stock_detail_cache[symbol] = (cache_day, _compute_stock_detail(symbol, cache_day))
+    return _stock_detail_cache[symbol][1]

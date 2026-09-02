@@ -1,37 +1,22 @@
 <script>
-import Home from './Home.vue'
-import Accounting from './Accounting.vue'
-import Auth from './Auth.vue'
-import Download from './Download.vue'
-import Blog from './Blog.vue'
-import News from './News.vue'
-import Analytics from './Analytics.vue'
-import Toolkit from './Toolkit.vue'
-import Quant from './Quant.vue'
-import Members from './Members.vue'
-import PrivateLibrary from './PrivateLibrary.vue'
 import { supabase } from './supabase.js'
-
-const PRIVATE_OWNER_EMAIL = (import.meta.env.VITE_PRIVATE_OWNER_EMAIL || '157338342@qq.com').trim().toLowerCase()
+import { isOwner, safeRedirect } from './router.js'
 
 export default {
-  components: { Home, Accounting, Auth, Download, Blog, News, Analytics, Toolkit, Quant, Members, PrivateLibrary },
   data() {
     return {
-      currentPage: 'home',
-      pendingPage: null,
       user: null,
       loading: true,
       mobileOpen: false,
       nav: [
-        { id: 'home', label: '首页', icon: '⌂' },
-        { id: 'blog', label: '博客', icon: '✦' },
-        { id: 'news', label: '资讯', icon: '◫' },
-        { id: 'quant', label: '量化分析', icon: '∿' },
-        { id: 'members', label: '会员管理', icon: '◎' },
-        { id: 'analytics', label: 'App 观测', icon: '⌁' },
-        { id: 'toolkit', label: '工具', icon: '◇' },
-        { id: 'private-library', label: '私人资料库', icon: '▣', ownerOnly: true }
+        { name:'home', label:'首页', icon:'⌂' },
+        { name:'blog', label:'博客', icon:'✦' },
+        { name:'news', label:'资讯', icon:'◫' },
+        { name:'quant', label:'量化分析', icon:'∿' },
+        { name:'members', label:'会员管理', icon:'◎' },
+        { name:'analytics', label:'App 观测', icon:'⌁', ownerOnly:true },
+        { name:'toolkit', label:'工具', icon:'◇' },
+        { name:'private-library', label:'私人资料库', icon:'▣', ownerOnly:true }
       ]
     }
   },
@@ -39,17 +24,12 @@ export default {
     accountName() {
       const metadata=this.user?.user_metadata||{}
       return metadata.display_name||metadata.full_name||metadata.name||this.user?.email?.split('@')[0]||'已登录用户'
-    }
+    },
+    activeNav(){ return this.$route.meta.nav || '' },
   },
   mounted() {
-    const knownPages = [...this.nav.map(item => item.id), 'accounting', 'auth', 'download']
-    const statePage = window.history.state?.page
-    if (knownPages.includes(statePage)) this.currentPage = statePage
-    else window.history.replaceState({ page: this.currentPage }, '', window.location.href)
-    window.addEventListener('popstate', this.handlePopState)
     this.initializeAuth()
   },
-  beforeUnmount() { window.removeEventListener('popstate', this.handlePopState) },
   methods: {
     async initializeAuth() {
       try {
@@ -57,65 +37,33 @@ export default {
         this.user = session?.user || null
         supabase.auth.onAuthStateChange((_event, session) => {
           this.user = session?.user || null
-          if (this.currentPage === 'private-library' && !this.isOwner(this.user)) this.navigateTo('home')
+          if (this.$route.meta.ownerOnly && !isOwner(this.user)) this.$router.replace({name:'home'})
         })
-      } catch (error) {
-        console.warn('认证服务暂不可用', error)
+      } catch {
+        this.user = null
       } finally {
-        if (!this.user && ['accounting', 'members', 'private-library'].includes(this.currentPage)) {
-          this.pendingPage = this.currentPage
-          this.currentPage = 'auth'
-        } else if (this.currentPage === 'private-library' && !this.isOwner(this.user)) {
-          this.pendingPage = null
-          this.currentPage = 'home'
-        }
         this.loading = false
       }
     },
-    navigateTo(page) {
-      const protectedPages = ['accounting', 'members']
-      if (page === 'private-library' && !this.isOwner(this.user)) {
-        this.pendingPage = this.user ? null : page
-        page = this.user ? 'home' : 'auth'
-      }
-      if (protectedPages.includes(page) && !this.user) this.pendingPage = page
-      const target = protectedPages.includes(page) && !this.user ? 'auth' : page
-      if (target !== this.currentPage) {
-        window.history.pushState({ page: target, from: this.currentPage }, '', window.location.href)
-        this.currentPage = target
-      }
+    navigateTo(name) {
+      this.$router.push({name})
       this.mobileOpen = false
-      document.querySelector('.page-content')?.scrollTo(0, 0)
     },
-    handlePopState(event) {
-      const page = event.state?.page || 'home'
-      if (['accounting', 'members'].includes(page) && !this.user) {
-        this.pendingPage = page
-        this.currentPage = 'auth'
-      } else if (page === 'private-library' && !this.isOwner(this.user)) {
-        this.pendingPage = this.user ? null : page
-        this.currentPage = this.user ? 'home' : 'auth'
-      } else this.currentPage = page
-      this.mobileOpen = false
-      document.querySelector('.page-content')?.scrollTo(0, 0)
-    },
-    isOwner(user = this.user) { return user?.email?.trim().toLowerCase() === PRIVATE_OWNER_EMAIL },
+    isOwner(user = this.user) { return isOwner(user) },
     goBack() {
-      if (window.history.state?.from) window.history.back()
-      else this.navigateTo('home')
+      if (window.history.length > 1) this.$router.back()
+      else this.$router.push({name:'home'})
     },
     handleAuthSuccess(user) {
       this.user = user
-      const target = this.pendingPage || 'home'
-      this.pendingPage = null
-      this.navigateTo(target)
+      this.$router.replace(safeRedirect(this.$route.query.redirect))
     },
-    openStock(symbol) { sessionStorage.setItem('quant-open-symbol',symbol); this.navigateTo('quant') },
+    openStock(symbol) { this.$router.push({name:'quant-stock',params:{symbol}}) },
     async logout() {
       if (!confirm('确定要退出登录吗？')) return
       await supabase.auth.signOut()
       this.user = null
-      this.navigateTo('home')
+      this.$router.push({name:'home'})
     }
   }
 }
@@ -129,7 +77,7 @@ export default {
         <span><b>ZHANG SPACE</b><small>张红星的数字花园</small></span>
       </button>
       <nav :class="{ open: mobileOpen }">
-        <button v-for="item in nav.filter(item => !item.ownerOnly || isOwner())" :key="item.id" :class="{ active: currentPage === item.id }" @click="navigateTo(item.id)">
+        <button v-for="item in nav.filter(item => !item.ownerOnly || isOwner())" :key="item.name" :class="{ active: activeNav === item.name }" @click="navigateTo(item.name)">
           <span>{{ item.icon }}</span>{{ item.label }}
         </button>
       </nav>
@@ -142,17 +90,9 @@ export default {
 
     <main class="page-content">
       <div v-if="loading" class="loading-screen"><span></span><p>正在抵达数字空间…</p></div>
-      <Home v-else-if="currentPage === 'home'" @navigate="navigateTo" />
-      <Blog v-else-if="currentPage === 'blog'" :user="user" @login="navigateTo('auth')" />
-      <News v-else-if="currentPage === 'news'" :user="user" @back="goBack" @open-stock="openStock" />
-      <Quant v-else-if="currentPage === 'quant'" :user="user" />
-      <Members v-else-if="currentPage === 'members'" :user="user" />
-      <Analytics v-else-if="currentPage === 'analytics'" />
-      <Toolkit v-else-if="currentPage === 'toolkit'" />
-      <PrivateLibrary v-else-if="currentPage === 'private-library' && isOwner()" />
-      <Accounting v-else-if="currentPage === 'accounting'" />
-      <Auth v-else-if="currentPage === 'auth'" @auth-success="handleAuthSuccess" />
-      <Download v-else-if="currentPage === 'download'" />
+      <router-view v-else v-slot="{Component}">
+        <component :is="Component" :user="user" @navigate="navigateTo" @login="navigateTo('auth')" @back="goBack" @open-stock="openStock" @auth-success="handleAuthSuccess" />
+      </router-view>
     </main>
   </div>
 </template>
