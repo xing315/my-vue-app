@@ -438,6 +438,10 @@ def build(data_root: Path, min_coverage: float = MIN_COVERAGE) -> Path:
         if "Conflicting lock" not in str(exc): raise
         db_result={"status":"skipped","reason":"DuckDB 正被 DBeaver 占用"}
         print("DuckDB 正被 DBeaver 占用，本次跳过本地表写入；JSON 与线上发布继续",flush=True)
+    from .paper_portfolio import update_paper_portfolio, public_account
+    payload["paperPortfolio"] = public_account(update_paper_portfolio(data_root, payload))
+    temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temp, target)
     # 评分快照入库后，用当前积累的真实快照历史滚动回测一次，替换 validation 占位符
     try:
         update_validation_with_backtest(data_root, target)

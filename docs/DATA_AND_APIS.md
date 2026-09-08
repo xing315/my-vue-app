@@ -1,6 +1,6 @@
 # 数据与接口
 
-> 统计日期：2026-08-22。当前源码包含6个FastAPI GET接口、3个Edge Functions、21张迁移声明业务表、7个数据库函数。
+> 更新日期：2026-09-07。当前 FastAPI 有9个GET接口。业务表和RPC以迁移文件为准，不以文档历史统计数判断部署状态。
 
 ## FastAPI接口
 
@@ -11,6 +11,9 @@
 | GET | `/health` | 无 | 服务健康检查 |
 | GET | `/api/quant/dashboard` | 无 | 市场、评分、Top 30、信号和来源状态 |
 | GET | `/api/quant/backtest` | 资金、天数、持股数、门槛、费用 | 无未来数据前向回测 |
+| GET | `/api/quant/backtest/history` | limit | 回测运行历史 |
+| GET | `/api/quant/factors/ic` | horizon | 因子IC分析 |
+| GET | `/api/quant/pipeline/status` | 无 | 流水线状态 |
 | GET | `/api/quant/screener` | 搜索、行业、市场、范围、排序、分页 | 全市场专业选股 |
 | GET | `/api/quant/stocks/{symbol}` | 六位A股代码 | 行情、均线、财务和风险统计 |
 | GET | `/api/quant/news?symbols=...` | 可选股票代码列表 | 真实财经资讯和精确股票关联 |
@@ -85,3 +88,27 @@
 - 免费行情和资讯可能延迟、缺失或因上游接口变化中断。
 - 精确投资决策前应复核交易所公告、公司财报和券商行情。
 - 项目不会用演示数据、当前评分倒推历史或模糊新闻匹配冒充正式证据。
+
+## 模拟账户快照契约（2026-09-07）
+
+`GET /api/quant/dashboard` 增加可选字段 `paperPortfolio`，没有修改现有接口路径。浏览器只读取，不新增触发模拟交易的GET接口。
+
+| 字段 | 含义 |
+| --- | --- |
+| `status` | `ready` 已处理、`paused` 缺必要数据或运行失败、`unavailable` 非正式数据 |
+| `message` | 暂停／不可用原因，可空 |
+| `strategyVersion` | 当前 `daily-top5-v2`，与评分模型版本分开 |
+| `startedAt` / `asOfDate` | 历史模拟起点／最后成功处理日期，不是当前页面时间 |
+| `initialCash` / `cash` / `value` / `totalReturn` | 初始资金、现金、盘后资产和累计收益小数；未生成的指标可缺省 |
+| `positions` | code、name、shares、entryPrice、entryDate、price（最后成功日收盘价） |
+| `operations` | date、signalDate、code、name、action、price、shares、fee、slippage、reason、modelVersion、strategyVersion |
+
+本机内部 `pendingSignal` 仅用于恢复，发布时移除。Supabase 使用已有 `quant_market_snapshots.validation.paperPortfolio` JSON 子字段，前端恢复为顶层字段；历史快照缺字段时不生成前端替代数据。本次无需新云端迁移，但日记同步仍依赖既有 `client_record_id` 迁移。
+
+## 本机个人数据契约
+
+缓存键为 `quant-holdings-v2:user:<id>`、`quant-journal-v2:user:<id>`；游客使用 `:guest`。待上传记录带 `pending`，待删除记录同时带 `deleted`，后者不参与页面列表或统计。仅云端确认成功才清除这些状态。
+
+日记始终保留稳定 `client_record_id`，云端按 `(user_id, client_record_id)` upsert；旧版服务器 ID 和客户端 ID 均用于读取合并匹配。持仓按 `(user_id, symbol)` upsert。所有写入明确关联捕获的用户，响应仅在请求作用域仍有效时应用。
+
+`quant-holdings`、`quant-trade-journal-v1` 原始缓存保留；有 user_id 的记录只迁入对应账号，无法确定归属的记录通过页面选择导入并记录导入标记。旧 `quant-paper-value-v1` 只读展示，不迁入服务端账户。

@@ -103,7 +103,7 @@ class SupabasePublisher:
             "trade_date": trade_date, "updated_at": updated_at,
             "model_version": payload["modelVersion"], "coverage_count": len(rows),
             "eligible_count": eligible, "market": payload.get("market", {}),
-            "validation": payload.get("validation", {}), "sources": payload.get("sources", []),
+            "validation": {**payload.get("validation", {}), **({"paperPortfolio": payload["paperPortfolio"]} if "paperPortfolio" in payload else {})}, "sources": payload.get("sources", []),
         }], "trade_date")
         recommendations = []
         for item in payload.get("recommendations", []):

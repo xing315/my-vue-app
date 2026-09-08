@@ -29,3 +29,15 @@ def test_publisher_promotes_filter_metrics(monkeypatch):
     assert captured[0]["quality"] == 20
     assert captured[0]["roe"] == 12
     assert captured[0]["return_1y"] == .2
+
+
+def test_paper_account_is_published_in_existing_validation_json(monkeypatch):
+    publisher = SupabasePublisher("https://example.supabase.co", "test-key")
+    captured = []
+    monkeypatch.setattr(publisher, "_upsert", lambda table, rows, conflict: captured.extend(rows) if table == "quant_market_snapshots" else None)
+    stocks = [{"code": f"600{i:03d}", "name": "stock", "score": 80, "confidence": 90} for i in range(1000)]
+    account = {"status": "ready", "asOfDate": "2026-09-03", "operations": [], "value": 100000}
+    publisher.publish({"mode": "live", "updatedAt": "2026-09-03T16:00:00+08:00", "modelVersion": "test", "stocks": stocks,
+                       "paperPortfolio": account, "validation": {"status": "provisional"}})
+    assert captured[0]["validation"]["paperPortfolio"] == account
+    assert captured[0]["validation"]["status"] == "provisional"

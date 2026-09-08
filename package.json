@@ -17,7 +17,9 @@
     "test:python": "cd quant-service && .venv/bin/python -m pytest -q",
     "test:all": "npm run test && npm run test:python && npm run build",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "format": "prettier --write src/{App,News,Quant}.vue src/{auth,research,router}*.js src/services/*.js src/components/{TradeJournal,PaperPortfolio,LegacyImport}* src/assets/quant.css",
+    "format:check": "prettier --check src/{App,News,Quant}.vue src/{auth,research,router}*.js src/services/*.js src/components/{TradeJournal,PaperPortfolio,LegacyImport}* src/assets/quant.css"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.98.0",
@@ -28,6 +30,7 @@
     "@vitejs/plugin-vue": "^6.0.2",
     "@vue/test-utils": "^2.5.0",
     "jsdom": "^29.1.1",
+    "prettier": "3.9.6",
     "vite": "^7.2.4",
     "vite-plugin-vue-devtools": "^8.0.5",
     "vitest": "^4.1.11"

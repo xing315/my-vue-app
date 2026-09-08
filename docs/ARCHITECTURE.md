@@ -4,7 +4,7 @@
 
 | 层 | 技术 | 主要职责 |
 | --- | --- | --- |
-| 浏览器 | Vue 3、Vite | 页面、交互、本机缓存、Supabase客户端查询 |
+| 浏览器 | Vue 3、Vue Router、Vite | 页面、交互、本机缓存、Supabase客户端查询 |
 | 本地量化API | FastAPI | 看板、选股、个股详情、新闻和回测 |
 | 本地分析存储 | DuckDB、Parquet、JSON | 全市场历史行情、每日评分、回测输入和正式快照 |
 | 云端业务层 | Supabase Postgres、Auth、RLS | 用户数据、公开评分、会员、博客、资料和遥测 |
@@ -40,7 +40,8 @@ flowchart TD
   Local --> Rank["生成Top 30与排名变化"]
   Rank --> Signals["生成评分/均线/风险信号"]
   Signals --> Gate["数据完整性安全门"]
-  Gate --> Publish["发布Supabase和Storage"]
+  Gate --> Paper["正式评分落库后推进模拟账户"]
+  Paper --> Publish["发布Supabase和Storage"]
 ```
 
 同步命令要求发布成功；如果配置要求云端发布而发布失败，命令返回失败，不会只更新本地后伪装完成。
@@ -75,7 +76,7 @@ flowchart LR
 
 ### 交易日记与研究笔记
 
-交易日记未登录时保存在 `localStorage`，登录后写入 `quant_trade_journal`并合并本机记录。研究笔记按用户和股票唯一保存到 `quant_research_notes`，记录逻辑、反证、买卖条件和复查日期。
+交易日记与持仓使用按用户 ID 隔离的 `localStorage` 缓存，游客单独分区。仅同步当前账号的待同步记录；游客与归属不明的旧数据经页面选择后导入。账号切换会重建页面并使旧同步请求失效。研究笔记按用户和股票唯一保存到 `quant_research_notes`，记录逻辑、反证、买卖条件和复查日期。
 
 ### 回测
 
@@ -94,6 +95,24 @@ flowchart LR
 
 ## 主要设计取舍
 
-- 没有引入Vue Router，当前以组件状态和History API切页；页面继续增长时应考虑正式路由。
+- 已使用 Vue Router History 模式，首页直接加载，其余路由动态导入。量化子模块仍通过页内标签切换，股票详情支持独立 URL。
 - 全市场历史数据留在本地，减少Supabase容量和查询压力；云端只发布网页需要的快照。
 - 用户操作不连接券商，所有建议、模拟和日记都保持研究工具定位。
+
+## 2026-09-07 模块边界
+
+- `src/auth.js`：owner 判断和站内 redirect 校验，不引用页面或路由。
+- `src/services/personalCache.js`：分区缓存、旧数据归属迁移、显式导入和请求作用域。
+- `src/services/tradeJournal.js` 与 `src/research.js`：交易日记／持仓的云端同步；待同步删除以本机标记保留到云端确认。
+- `src/services/quantPersonal.js`：量化页面个人状态协调；`quantScreen.js` 与 `screener.js`：筛选交互与请求降级。沿用 Options API，不增加状态框架。
+- `src/components/PaperPortfolio.vue`：只读正式模拟账户及旧版本机历史；样式从量化主组件提取至 `src/assets/quant.css`，保持 scoped 行为。
+
+## 模型模拟账户
+
+`quant-service/app/paper_portfolio.py` 在正式评分入库后运行。它读取 live 历史评分、同版本正式排名和 Parquet 行情，按市场行情中的交易日推进，不以浏览器访问或下一次评分日期跳过中间交易日。缺失中间评分、排名或需要交易的行情时暂停，保留最后成功日期。
+
+账户写入 `paper-portfolio-v2.json`：独占文件锁防止并发运行，逐日原子替换文件保存检查点。已处理日期不会重做，下一日使用检查点保存的上一日信号。首次运行从已有正式历史起点开始重放，属于历史模拟，不等于当时已实际运行。
+
+初始资金10万元、最多五只。保留前20与风险/评分退出规则；新仓统一以开盘账户资产的20%为预算，包含费用后按100股取整。已有仓位不每日再平衡。佣金、印花税、滑点和可交易报价过滤沿用回测助手；成交日开盘前只能引用此前已知的成交额。停牌或缺必要价格时整日暂停，当前版本不模拟复杂公司行动。
+
+看板返回顶层 `paperPortfolio`。云端复用 `quant_market_snapshots.validation` JSON 的 `paperPortfolio` 子字段，前端读取后提升到顶层，避免要求现有部署新增列。没有该字段的旧快照显示待生成。
