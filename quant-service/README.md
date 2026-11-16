@@ -3,14 +3,17 @@
 只读研究服务。盘中行情只更新价格；正式评分必须由盘后流水线写入
 `data/latest-dashboard.json`。没有经过验证的快照时接口返回 `unavailable`，不会生成推荐。
 
+在项目根目录执行以下命令，Windows/macOS 自动识别，首次自动创建 Python 虚拟环境并安装依赖（需要 Python 3.11+）：
+
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
+npm run quant:server
 ```
 
+同时启动网页与 API 使用 `npm run dev`，运行后端测试使用 `npm run test:python`。Python 进程统一使用 UTF-8，避免 Windows 默认 GBK 与中文数据冲突。以下 `.sh` 命令保留供 macOS/Linux 运维使用；Windows 请使用根目录的 npm 命令。
+
 ### 首次生成真实数据
+
+两种系统均可在项目根目录使用 `npm run quant:sync`（会发布 Supabase，请先配置服务端环境变量）。下面的旧脚本命令供 macOS/Linux 使用。
 
 ```sh
 chmod +x run_pipeline.sh run_server.sh

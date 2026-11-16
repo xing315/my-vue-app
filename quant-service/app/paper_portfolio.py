@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import copy
-import fcntl
 import json
 import math
 import os
@@ -11,6 +10,7 @@ from pathlib import Path
 
 from .backtest import _commission, _price_book, _slippage_rate
 from .local_db import connect_database
+from .file_lock import exclusive_lock
 
 STRATEGY_VERSION = 'daily-top5-v2'
 INITIAL_CASH = 100_000.0
@@ -94,8 +94,7 @@ def update_paper_portfolio(data_root: Path, payload: dict) -> dict:
     data_root = Path(data_root)
     data_root.mkdir(parents=True, exist_ok=True)
     path = data_root / 'paper-portfolio-v2.json'
-    with (data_root / 'paper-portfolio-v2.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with exclusive_lock(data_root / 'paper-portfolio-v2.lock'):
         state = json.loads(path.read_text(encoding='utf-8')) if path.exists() else None
         if state and state['strategyVersion'] != STRATEGY_VERSION:
             raise ValueError('模拟策略版本不匹配，须建立新的账户版本')

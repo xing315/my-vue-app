@@ -26,7 +26,7 @@ Zhang Space 是一个基于 Vue 3 的个人数字空间，集合个人博客、�
 
 ## 快速启动
 
-环境要求：Node.js `^20.19.0` 或 `>=22.12.0`，以及可用的 Python 环境。首次安装：
+环境要求：Node.js `^20.19.0` 或 `>=22.12.0`，以及 Python 3.11 或以上版本（加入 PATH）。Windows 和 macOS 使用相同命令，无需安装 sh、Bash 或手动激活 Python 环境。首次安装：
 
 ```sh
 npm install
@@ -34,6 +34,10 @@ npm run dev
 ```
 
 `npm run dev` 会同时启动网站（通常为 `http://127.0.0.1:5173`）和量化 API（`http://127.0.0.1:8000`）。只调试前端可使用 `npm run dev:web`，但量化详情、选股、回测等功能需要自行启动 `npm run quant:server`。
+
+启动命令自动识别系统：Windows 使用 `quant-service/.venv/Scripts/python.exe`，macOS 使用 `quant-service/.venv/bin/python`。虚拟环境不存在时自动创建并安装 `requirements.txt`（需要联网）；已有环境直接复用。不要在两种系统之间复制 `.venv` 或 `node_modules`，应在各自电脑上安装。如果已有环境缺少依赖，使用该系统虚拟环境中的 Python 执行 `-m pip install -r quant-service/requirements.txt`。
+
+`npm run dev` 自动复用健康的量化 API；8000 端口被其他服务占用时自动选择空闲端口并配置前端代理。退出时关闭本次启动的服务。可通过环境变量 `QUANT_API_PORT` 指定首选端口。量化命令会读取 `quant-service/.env`，已有系统环境变量优先。
 
 首次生成真实量化快照：
 
