@@ -35,6 +35,15 @@ def history_features(frame: pd.DataFrame) -> dict:
         "ma120_ratio": float(last / close.tail(120).mean() - 1),
         "history_price": last,
     }
+    changes = close.diff().tail(14)
+    gain = changes.clip(lower=0).sum()
+    loss = -changes.clip(upper=0).sum()
+    result["rsi14"] = float(100 * gain / (gain + loss)) if gain + loss else 50.0
+    if "volume" in valid and len(valid) >= 21:
+        volume = pd.to_numeric(valid["volume"].tail(21), errors="coerce")
+        baseline = volume.iloc[:-1].mean()
+        if volume.notna().all() and baseline > 0:
+            result["volume_ratio_20"] = float(volume.iloc[-1] / baseline)
     for source, target in [("pctChg","history_change"),("turn","history_turnover"),("peTTM","history_pe"),("pbMRQ","history_pb")]:
         values = pd.to_numeric(valid[source], errors="coerce").dropna() if source in valid else pd.Series(dtype=float)
         if len(values): result[target] = float(values.iloc[-1])

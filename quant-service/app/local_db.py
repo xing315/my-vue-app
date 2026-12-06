@@ -86,7 +86,7 @@ def update_database(data_root: Path, payload: dict, collection_meta: dict,
                     risk_events: list[dict] | None = None) -> dict:
     db = connect_database(data_root)
     updated_at = payload["updatedAt"]
-    trade_date = updated_at[:10]
+    trade_date = payload.get("asOfDate") or updated_at[:10]
     stocks = payload.get("stocks", [])
     run_id = str(uuid.uuid4())
     failures = collection_meta.get("failures", [])

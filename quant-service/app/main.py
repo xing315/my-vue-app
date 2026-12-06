@@ -133,7 +133,7 @@ def dashboard(symbols: str = ""):
           "validation":{"annualReturn":0,"maxDrawdown":0,"winRate":0,"excessReturn":0,"period":"尚未完成滚动回测"},
           "sources":[{"name":"分析快照","state":"offline","detail":"尚未生成盘后评分"}]}
     payload = json.loads(snapshot.read_text(encoding="utf-8")); payload["mode"] = "live"; payload["dataMode"] = "official"
-    payload["asOfDate"] = str(payload.get("updatedAt", ""))[:10] or None
+    payload["asOfDate"] = payload.get("asOfDate") or str(payload.get("updatedAt", ""))[:10] or None
     payload["liveQuoteTime"] = None
     wanted = [value for value in symbols.split(",") if re.fullmatch(r"[036]\d{5}", value or "")][:50]
     try:
@@ -193,6 +193,12 @@ def pipeline_status():
     """Read-only pipeline health panel: last sync, coverage, failures, validation state."""
     from .local_db import connect_database
     status: dict = {"dataRoot": str(DATA_ROOT)}
+    try:
+        status["latestAttempt"] = json.loads(
+            (DATA_ROOT / "latest-sync-attempt.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        status["latestAttempt"] = None
     snapshot = DATA_ROOT / "latest-dashboard.json"
     if snapshot.exists():
         try:
@@ -265,7 +271,7 @@ def screener(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"items": items, "total": total, "page": page, "pageSize": page_size,
-            "tradeDate": str(payload.get("updatedAt", ""))[:10], "modelVersion": payload.get("modelVersion")}
+            "tradeDate": payload.get("asOfDate") or str(payload.get("updatedAt", ""))[:10], "modelVersion": payload.get("modelVersion")}
 
 def _number(value):
     """Return JSON-safe numeric values from pandas/numpy scalars."""

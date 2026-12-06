@@ -47,7 +47,7 @@ def build_signal_events(payload: dict, previous_payload: dict | None = None,
                         recent_events: list[dict] | None = None,
                         cooldown_days: int = 5) -> list[dict]:
     """Create deterministic, explainable daily signals from two audited snapshots."""
-    trade_date = payload["updatedAt"][:10]
+    trade_date = payload.get("asOfDate") or payload["updatedAt"][:10]
     previous_payload = previous_payload or {}
     prior = {item["code"]: item for item in previous_payload.get("stocks", [])}
     current_top = {item["code"] for item in payload.get("recommendations", [])}

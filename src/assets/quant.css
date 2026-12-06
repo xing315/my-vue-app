@@ -81,6 +81,20 @@
   color: var(--muted);
   font-style: normal;
 }
+.as-of > button {
+  grid-column: 2;
+  justify-self: start;
+  padding: 7px 12px;
+  border: 1px solid #d5dbd1;
+  border-radius: 8px;
+  background: #fffdf8;
+  color: var(--green);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.as-of > button:hover {
+  background: #eaf1e8;
+}
 .demo-banner {
   display: flex;
   align-items: center;
@@ -1638,6 +1652,7 @@
   }
   .as-of {
     width: 100%;
+    min-width: 0;
   }
   .q-tabs {
     overflow-x: auto;

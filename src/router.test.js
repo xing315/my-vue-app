@@ -16,6 +16,26 @@ describe('route authorization helpers', () => {
 import { createMemoryHistory } from 'vue-router'
 import { createAppRouter } from './router.js'
 
+it('opens sign-in without waiting for session restoration', async () => {
+  const getSession = vi.fn(() => new Promise(() => {}))
+  const router = createAppRouter(createMemoryHistory(), { auth: { getSession } })
+  await router.push({ name: 'auth', query: { redirect: '/accounting' } })
+  expect(router.currentRoute.value.name).toBe('auth')
+  expect(router.currentRoute.value.query.redirect).toBe('/accounting')
+  expect(getSession).not.toHaveBeenCalled()
+})
+
+it('opens a public tab while the site configuration is still pending', async () => {
+  const client = {
+    from: () => ({
+      select: () => ({ abortSignal: () => new Promise(() => {}) }),
+    }),
+  }
+  const router = createAppRouter(createMemoryHistory(), client)
+  await router.push('/blog')
+  expect(router.currentRoute.value.name).toBe('blog')
+})
+
 it('redirects guests and denies non-owner access while preserving stock deep links', async () => {
   vi.stubGlobal('scrollTo', vi.fn())
   let user = null
@@ -27,6 +47,8 @@ it('redirects guests and denies non-owner access while preserving stock deep lin
   expect(router.currentRoute.value.name).toBe('auth')
   expect(router.currentRoute.value.query.redirect).toBe('/accounting')
   user = { id: 'A', app_metadata: {} }
+  await router.replace('/accounting')
+  expect(router.currentRoute.value.name).toBe('accounting')
   await router.push('/private-library')
   expect(router.currentRoute.value.name).toBe('home')
   await router.push('/quant/stocks/600036')

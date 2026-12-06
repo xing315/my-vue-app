@@ -66,7 +66,7 @@ class SupabasePublisher:
         if payload.get("mode") != "live":
             raise ValueError("只允许发布通过全市场安全门的 live 快照")
         updated_at = payload["updatedAt"]
-        trade_date = updated_at[:10]
+        trade_date = payload.get("asOfDate") or updated_at[:10]
         stocks = payload.get("stocks", [])
         if len(stocks) < 1000:
             raise ValueError(f"覆盖数 {len(stocks)} 低于发布门槛")

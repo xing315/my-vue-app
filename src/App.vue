@@ -1,5 +1,6 @@
 <script>
 import { supabase } from './supabase.js'
+import { refreshSiteFeatures, siteFeatures } from './services/siteFeatures.js'
 import { isOwner, safeRedirect } from './auth.js'
 
 export default {
@@ -36,22 +37,23 @@ export default {
     },
   },
   mounted() {
+    refreshSiteFeatures(supabase)
     this.initializeAuth()
   },
   beforeUnmount() {
     this.authSubscription?.unsubscribe()
   },
   methods: {
-    async initializeAuth() {
+    featureEnabled(name) {
+      return name === 'home' || siteFeatures[name]?.enabled !== false
+    },
+    initializeAuth() {
       try {
-        const {
-          data: { session },
-        } = await supabase.auth.getSession()
-        this.user = session?.user || null
         const {
           data: { subscription },
         } = supabase.auth.onAuthStateChange((_event, session) => {
           this.user = session?.user || null
+          this.loading = false
           if (!this.user && this.$route.meta.requiresAuth)
             this.$router.replace({ name: 'auth', query: { redirect: this.$route.fullPath } })
           else if (this.$route.meta.ownerOnly && !isOwner(this.user))
@@ -60,7 +62,6 @@ export default {
         this.authSubscription = subscription
       } catch {
         this.user = null
-      } finally {
         this.loading = false
       }
     },
@@ -101,7 +102,9 @@ export default {
       </button>
       <nav :class="{ open: mobileOpen }">
         <button
-          v-for="item in nav.filter((item) => !item.ownerOnly || isOwner())"
+          v-for="item in nav.filter(
+            (item) => featureEnabled(item.name) && (!item.ownerOnly || isOwner()),
+          )"
           :key="item.name"
           :class="{ active: activeNav === item.name }"
           @click="navigateTo(item.name)"
@@ -129,7 +132,10 @@ export default {
     </header>
 
     <main class="page-content">
-      <div v-if="loading" class="loading-screen">
+      <div
+        v-if="loading && ($route.meta.requiresAuth || $route.meta.ownerOnly)"
+        class="loading-screen"
+      >
         <span></span>
         <p>正在抵达数字空间…</p>
       </div>

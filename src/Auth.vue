@@ -13,12 +13,15 @@ export default {
         confirmPassword: ''
       },
       error: '',
+      notice: '',
       loading: false
     }
   },
   methods: {
     async handleSubmit() {
+      if (this.loading) return
       this.error = ''
+      this.notice = ''
       this.loading = true
       
       try {
@@ -46,8 +49,12 @@ export default {
           throw result.error
         }
         
-        if (result.data.user) {
-          this.$emit('auth-success', result.data.user)
+        if (result.data.session?.user) {
+          this.$emit('auth-success', result.data.session.user)
+        } else if (!this.isLogin && result.data.user) {
+          this.notice = '请前往邮箱确认注册，完成后再登录。'
+        } else {
+          throw new Error('未能建立登录会话，请重试。')
         }
       } catch (error) {
         this.error = error.message || '操作失败，请重试'
@@ -56,8 +63,10 @@ export default {
       }
     },
     toggleMode() {
+      if (this.loading) return
       this.isLogin = !this.isLogin
       this.error = ''
+      this.notice = ''
       this.formData = {
         displayName: '',
         email: '',
@@ -73,6 +82,7 @@ export default {
   <div class="auth-container">
     <div class="auth-card">
       <h1>{{ isLogin ? '登录' : '注册' }}</h1>
+      <p v-if="notice" role="status">{{ notice }}</p>
       
       <div v-if="error" class="error-message">
         {{ error }}

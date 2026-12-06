@@ -353,9 +353,18 @@ def build(data_root: Path, min_coverage: float = MIN_COVERAGE) -> Path:
     meta=json.loads((raw/"collection-meta.json").read_text(encoding="utf-8"))
     trends = financial_trends(raw / "financial_history", spot.code.tolist())
     features=[]
+    history_dates = []
     for symbol in spot.code:
         path=history_dir/f"{symbol}.parquet"
-        if path.exists(): features.append({"code":symbol,**history_features(pd.read_parquet(path))})
+        if path.exists():
+            frame = pd.read_parquet(path)
+            features.append({"code": symbol, **history_features(frame)})
+            latest = pd.to_datetime(frame["date"], errors="coerce").max()
+            if pd.notna(latest):
+                history_dates.append(latest.date().isoformat())
+    if not history_dates:
+        raise RuntimeError("无法从历史行情确定快照交易日")
+    trade_date = max(history_dates)
     history=pd.DataFrame(features)
     coverage=len(history)/max(1,len(spot))
     if coverage < min_coverage: raise RuntimeError(f"历史数据覆盖率 {coverage:.1%} 低于发布阈值 {min_coverage:.1%}")
@@ -392,6 +401,7 @@ def build(data_root: Path, min_coverage: float = MIN_COVERAGE) -> Path:
           "cashflowPerShare":finite(getattr(row,"cashflow_ps",None)),"return1y":finite(getattr(row,"return_1y",None)),
           "maxDrawdown":finite(getattr(row,"max_drawdown",None)),"volatility":finite(getattr(row,"volatility",None)),
           "ma20Ratio":finite(getattr(row,"ma20_ratio",None)),"ma60Ratio":finite(getattr(row,"ma60_ratio",None)),
+          "rsi14":finite(getattr(row,"rsi14",None)),"volumeRatio20":finite(getattr(row,"volume_ratio_20",None)),
           "averageAmount20":finite(getattr(row,"avg_amount_20",None)),
           "roeTrend":finite(getattr(row,"roe_trend",None)),"marginChange":finite(getattr(row,"margin_change",None)),
           "revenueGrowthStd":finite(getattr(row,"revenue_growth_std",None))}
@@ -407,7 +417,7 @@ def build(data_root: Path, min_coverage: float = MIN_COVERAGE) -> Path:
     risk_level = "谨慎" if breadth <= 40 else "积极" if breadth >= 60 else "中性"
     indices_meta = meta.get("indices") or {}
     release_mode="live" if len(spot)>=1000 else "preview"
-    payload={"mode":release_mode,"updatedAt":datetime.now(TZ).isoformat(),"modelVersion":MODEL_VERSION,
+    payload={"mode":release_mode,"asOfDate":trade_date,"updatedAt":datetime.now(TZ).isoformat(),"modelVersion":MODEL_VERSION,
       "paramFingerprint":param_fingerprint(),
       "market":{"indices":indices_meta.get("indices",[]),"breadth":breadth,"valuation":valuation,"risk":risk_level},
       "stocks":published,
@@ -474,6 +484,48 @@ def update_validation_with_backtest(data_root: Path, target: Path) -> None:
     temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(temp, target)
 
+def run_full_sync(root, limit, min_coverage):
+    from tempfile import NamedTemporaryFile
+
+    root.mkdir(parents=True, exist_ok=True)
+    status_path = root / "latest-sync-attempt.json"
+    started_at = datetime.now(TZ).isoformat()
+    stage = "collect"
+
+    def record(status):
+        with NamedTemporaryFile(mode="w", dir=root, encoding="utf-8", delete=False) as file:
+            json.dump({"status": status, "stage": stage, "startedAt": started_at,
+                       "updatedAt": datetime.now(TZ).isoformat()}, file)
+        Path(file.name).replace(status_path)
+
+    record("running")
+    try:
+        collect(root, limit)
+        stage = "build"
+        record("running")
+        build(root, min_coverage)
+        stage = "publish"
+        record("running")
+        publish_dashboard(root, required=os.getenv("QUANT_REQUIRE_SUPABASE_PUBLISH") == "1")
+    except Exception:
+        try:
+            record("failed")
+        except OSError:
+            pass
+        raise
+    record("success")
+
+
+def publish_dashboard(root, required):
+    if os.getenv("SUPABASE_URL") and os.getenv("SUPABASE_SERVICE_ROLE_KEY"):
+        from .publisher import publish_file
+        print(publish_file(root / "latest-dashboard.json"), flush=True)
+    elif required:
+        raise RuntimeError("发布需要 SUPABASE_URL 和 SUPABASE_SERVICE_ROLE_KEY")
+    else:
+        print("未配置 Supabase service_role，跳过线上发布", flush=True)
+
+
 def main():
     parser=argparse.ArgumentParser(description="A股盘后数据与评分流水线")
     parser.add_argument("command",choices=["collect","build","db-init","publish","all","factor-ic"]); parser.add_argument("--data-root",default="data")
@@ -483,22 +535,17 @@ def main():
         from .factor_lab import run_factor_ic
         print(json.dumps(run_factor_ic(root), ensure_ascii=False, indent=2))
         return
-    if args.command in ("collect","all"): collect(root,args.limit)
-    if args.command in ("build","all"): build(root,args.min_coverage)
+    if args.command == "all":
+        run_full_sync(root, args.limit, args.min_coverage)
+        return
+    if args.command == "collect": collect(root,args.limit)
+    if args.command == "build": build(root,args.min_coverage)
     if args.command == "db-init":
         from .local_db import connect_database
         db=connect_database(root)
         print(db.execute("select count(*) from daily_bars").fetchone()[0] if "daily_bars" in [r[0] for r in db.execute("show tables").fetchall()] else 0)
         db.close()
-    if args.command in ("publish","all"):
-        if os.getenv("SUPABASE_URL") and os.getenv("SUPABASE_SERVICE_ROLE_KEY"):
-            from .publisher import publish_file
-            print(publish_file(root/"latest-dashboard.json"), flush=True)
-        elif args.command == "publish":
-            raise RuntimeError("发布需要 SUPABASE_URL 和 SUPABASE_SERVICE_ROLE_KEY")
-        elif os.getenv("QUANT_REQUIRE_SUPABASE_PUBLISH") == "1":
-            raise RuntimeError("本次同步要求自动发布，但缺少 SUPABASE_URL 或 SUPABASE_SERVICE_ROLE_KEY")
-        else:
-            print("未配置 Supabase service_role，跳过线上发布", flush=True)
+    if args.command == "publish":
+        publish_dashboard(root, required=True)
 
 if __name__ == "__main__": main()

@@ -96,7 +96,7 @@ def _ai_explanations(items: list[dict]) -> dict[str, dict]:
 
 
 def build_recommendations(data_root: Path, payload: dict, limit: int = 30) -> list[dict]:
-    trade_date = payload["updatedAt"][:10]
+    trade_date = payload.get("asOfDate") or payload["updatedAt"][:10]
     selected = select_top_stocks(payload.get("stocks", []), limit=limit)
     previous = _previous_ranks(data_root, trade_date)
     ai = _ai_explanations(selected)

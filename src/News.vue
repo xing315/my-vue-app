@@ -1,5 +1,6 @@
 <script>
 import { supabase } from './supabase.js'
+import { fetchJson } from './services/quantApi.js'
 import { createRequestScope } from './services/personalCache.js'
 import { loadResearchState, toggleSavedNews } from './research.js'
 
@@ -68,15 +69,14 @@ export default {
     },
   },
   async mounted() {
-    await this.loadPersonal()
-    await this.refresh()
+    await this.refresh(true)
   },
   beforeUnmount() {
     this.personalScope.invalidate()
   },
   watch: {
     user() {
-      this.loadPersonal().then(() => this.refresh())
+      this.refresh(true)
     },
   },
   methods: {
@@ -94,11 +94,14 @@ export default {
         this.saved = state.savedNews.map((n) => n.news_id)
       } catch {}
     },
-    async refresh() {
-      await this.loadMarket()
-      await this.loadNews()
+    async refresh(reloadPersonal = false) {
+      const news =
+        reloadPersonal === true ? this.loadPersonal().then(() => this.loadNews()) : this.loadNews()
+      await Promise.all([this.loadMarket(), news])
     },
     async loadNews() {
+      const request = (this.newsRequest || 0) + 1
+      this.newsRequest = request
       this.newsLoading = true
       this.newsError = ''
       try {
@@ -110,6 +113,7 @@ export default {
             .from('quant_latest_scores')
             .select('symbol,name')
             .in('symbol', personalCodes)
+            .abortSignal(AbortSignal.timeout(2000))
           personalInstruments = data || []
         }
         const instruments = [
@@ -136,6 +140,7 @@ export default {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ instruments }),
               cache: 'no-store',
+              signal: AbortSignal.timeout(5000),
             })
             if (!response.ok) throw new Error(`Netlify 新闻 HTTP ${response.status}`)
             payload = await response.json()
@@ -148,39 +153,67 @@ export default {
           }
         }
         if (!payload?.items?.length) throw new Error('新闻源没有返回有效内容')
+        if (request !== this.newsRequest) return
         this.news = payload.items
         this.newsSource = payload.source
         this.fetchedAt = payload.fetchedAt
       } catch (error) {
+        if (request !== this.newsRequest) return
         this.news = []
         this.newsError = `${error.message || '实时新闻暂时无法获取'}。页面不会展示演示新闻，请稍后重试。`
       } finally {
-        this.newsLoading = false
+        if (request === this.newsRequest) this.newsLoading = false
       }
     },
     async loadMarket() {
+      const request = (this.marketRequest || 0) + 1
+      this.marketRequest = request
       this.marketError = ''
       try {
+        const local = await fetchJson('/api/quant/dashboard', { timeout: 2500 }).catch(() => null)
+        if (request !== this.marketRequest) return
+        if (local?.mode === 'live' && local.market) {
+          this.market = {
+            ...local.market,
+            tradeDate: local.asOfDate || '交易日未知',
+            updatedAt: local.updatedAt,
+            coverage: local.stocks?.length ?? '—',
+            source: '量化 API',
+          }
+          this.tickers = (local.stocks || [])
+            .filter((stock) => !stock.flags?.length && !stock.excluded)
+            .slice(0, 4)
+          return
+        }
         const { data: snapshots, error: snapshotError } = await supabase
           .from('quant_market_snapshots')
           .select('trade_date,updated_at,coverage_count,eligible_count,market')
           .order('trade_date', { ascending: false })
           .limit(1)
+          .abortSignal(AbortSignal.timeout(3000))
         if (snapshotError) throw snapshotError
         if (!snapshots?.[0]) throw new Error('暂无量化市场快照')
-        const { data: rows, error: scoreError } = await supabase
-          .from('quant_latest_scores')
-          .select('symbol,name,price,change_percent,score')
-          .eq('excluded', false)
-          .order('score', { ascending: false })
-          .limit(4)
-        if (scoreError) throw scoreError
+        if (request !== this.marketRequest) return
         this.market = {
           ...snapshots[0].market,
           tradeDate: snapshots[0].trade_date,
           updatedAt: snapshots[0].updated_at,
           coverage: snapshots[0].coverage_count,
           eligible: snapshots[0].eligible_count,
+          source: '云端快照',
+        }
+        const { data: rows, error: scoreError } = await supabase
+          .from('quant_latest_scores')
+          .select('symbol,name,price,change_percent,score')
+          .eq('excluded', false)
+          .eq('trade_date', snapshots[0].trade_date)
+          .order('score', { ascending: false })
+          .limit(4)
+          .abortSignal(AbortSignal.timeout(3000))
+        if (request !== this.marketRequest) return
+        if (scoreError) {
+          this.tickers = []
+          return
         }
         this.tickers = (rows || []).map((row) => ({
           code: row.symbol,
@@ -190,6 +223,7 @@ export default {
           score: row.score,
         }))
       } catch (error) {
+        if (request !== this.marketRequest) return
         this.market = null
         this.tickers = []
         this.marketError = error.message || '市场快照暂时不可用'
@@ -295,12 +329,14 @@ export default {
         >
       </div>
       <div>
-        <i :class="marketError ? 'error' : 'ready'"></i
+        <i :class="marketError ? 'error' : market ? 'ready' : ''"></i
         ><span
           ><b>量化市场快照</b
           ><small>{{
             marketError ||
-            (market ? `${market.tradeDate} · 覆盖 ${market.coverage} 只` : '正在读取真实快照…')
+            (market
+              ? `${market.source} · ${market.tradeDate} · 覆盖 ${market.coverage} 只`
+              : '正在读取真实快照…')
           }}</small></span
         >
       </div>

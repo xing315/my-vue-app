@@ -10,8 +10,7 @@ import PortfolioRisk from './components/PortfolioRisk.vue'
 import AlertCenter from './components/AlertCenter.vue'
 import StockResearchWorkspace from './components/StockResearchWorkspace.vue'
 import { fetchJson } from './services/quantApi.js'
-
-const chartShardCache = new Map()
+import { loadRemoteDetail } from './services/quantStockDetail.js'
 
 function holdingAdvice(stock, pnlRate, weight) {
   if (!stock)
@@ -107,49 +106,6 @@ function holdingAdvice(stock, pnlRate, weight) {
     summary: '质量、估值或风险指标的组合未达到长期持有标准。',
     execution: '分批降低仓位，把资金留给评分和置信度更高、估值更合理的标的。',
   }
-}
-
-function chartStats(bars) {
-  const closes = bars.map((b) => b.close).filter(Number.isFinite)
-  if (!closes.length) return {}
-  let peak = closes[0],
-    maxDrawdown = 0
-  const returns = []
-  for (let i = 0; i < closes.length; i++) {
-    peak = Math.max(peak, closes[i])
-    maxDrawdown = Math.min(maxDrawdown, closes[i] / peak - 1)
-    if (i) returns.push(closes[i] / closes[i - 1] - 1)
-  }
-  const recent = returns.slice(-250),
-    mean = recent.reduce((a, b) => a + b, 0) / Math.max(recent.length, 1)
-  const variance = recent.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(recent.length - 1, 1)
-  const amounts = bars
-    .slice(-20)
-    .map((b) => b.amount)
-    .filter(Number.isFinite)
-  return {
-    startDate: bars[0].date,
-    endDate: bars.at(-1).date,
-    tradingDays: bars.length,
-    periodReturn: closes.at(-1) / closes[0] - 1,
-    return1y: closes.at(-1) / closes[Math.max(0, closes.length - 240)] - 1,
-    maxDrawdown,
-    annualVolatility: Math.sqrt(variance) * Math.sqrt(250),
-    high: Math.max(...bars.map((b) => b.high).filter(Number.isFinite)),
-    low: Math.min(...bars.map((b) => b.low).filter(Number.isFinite)),
-    averageAmount20: amounts.reduce((a, b) => a + b, 0) / Math.max(amounts.length, 1),
-  }
-}
-
-function addMovingAverages(bars) {
-  for (const days of [5, 20, 60, 120, 250])
-    for (let i = 0; i < bars.length; i++) {
-      if (i + 1 < days) bars[i][`ma${days}`] = null
-      else
-        bars[i][`ma${days}`] =
-          bars.slice(i - days + 1, i + 1).reduce((sum, row) => sum + row.close, 0) / days
-    }
-  return bars
 }
 
 const DEMO = {
@@ -350,8 +306,9 @@ export default {
     holdingSuggestionIndex: 0,
     lookupContext: '',
     lookupIndex: 0,
-    tab: 'cockpit',
+    tab: 'top5',
     error: '',
+    snapshotSource: '',
     demo: false,
     coverageCount: 0,
     brief: '',
@@ -431,6 +388,10 @@ export default {
           return { ...stock, ...item, rank: item.rank }
         })
         .slice(0, 30)
+    },
+    displayedRecommendations() {
+      if (this.demo) return []
+      return this.tab === 'top5' ? this.dailyRecommendations.slice(0, 5) : this.dailyRecommendations
     },
     quantity() {
       const s = this.selectedStock
@@ -650,43 +611,6 @@ export default {
       }
       this.lookupContext = ''
     },
-    async loadRemoteDetail(symbol) {
-      const shard = String(Number(symbol) % 64).padStart(2, '0')
-      let payload = chartShardCache.get(shard)
-      if (!payload) {
-        const { data } = supabase.storage
-          .from('quant-stock-charts')
-          .getPublicUrl(`v1/shard-${shard}.json.gz`)
-        const response = await fetch(data.publicUrl)
-        if (!response.ok) throw new Error(`线上图表 HTTP ${response.status}`)
-        const compressed = await response.arrayBuffer()
-        if (typeof DecompressionStream === 'undefined')
-          throw new Error('当前浏览器不支持 gzip 图表解压')
-        const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))
-        payload = JSON.parse(await new Response(stream).text())
-        chartShardCache.set(shard, payload)
-      }
-      const item = payload.stocks?.[symbol]
-      if (!item) throw new Error('线上图表分片中没有该股票')
-      const bars = addMovingAverages(
-        item.b.map((row) => ({
-          date: row[0],
-          open: row[1],
-          high: row[2],
-          low: row[3],
-          close: row[4],
-          volume: row[5],
-          amount: row[6],
-        })),
-      )
-      return {
-        symbol,
-        bars,
-        financials: item.f ? [item.f] : [],
-        stats: chartStats(bars),
-        dataScope: item.scope,
-      }
-    },
     async loadSupabase() {
       const { data: snapshots, error: snapshotError } = await supabase
         .from('quant_market_snapshots')
@@ -740,6 +664,7 @@ export default {
         }))
       return {
         mode: 'live',
+        asOfDate: snapshot.trade_date,
         updatedAt: snapshot.updated_at,
         modelVersion: snapshot.model_version,
         market: snapshot.market,
@@ -751,20 +676,28 @@ export default {
       }
     },
     async load() {
+      if (this.loading && this.snapshotSource) return
       this.loading = true
       this.error = ''
       try {
         let payload
+        let source = '量化 API'
         try {
           payload = await fetchJson('/api/quant/dashboard', { timeout: 4000 })
           if (payload.mode !== 'live') throw new Error('本地 API 无正式快照')
         } catch {
           payload = await this.loadSupabase()
+          source = '云端快照'
         }
         this.data = payload
+        this.snapshotSource = source
         this.coverageCount = this.coverageCount || payload.stocks?.length || 0
         this.demo = false
       } catch (e) {
+        if (!this.demo && this.snapshotSource) {
+          this.error = '刷新失败，当前保留上一次可用的盘后快照。'
+          return
+        }
         this.data = DEMO
         this.coverageCount = DEMO.stocks.length
         this.demo = true
@@ -959,6 +892,9 @@ export default {
       }, 120)
     },
     async select(s) {
+      const request = (this.detailRequest || 0) + 1
+      this.detailRequest = request
+      const active = () => !this._disposed && this.detailRequest === request
       this.selected = s
       this.tab = 'detail'
       this.stockDetail = null
@@ -970,15 +906,19 @@ export default {
           signal: AbortSignal.timeout(4000),
         })
         if (!response.ok) throw new Error(`详情接口 HTTP ${response.status}`)
-        this.stockDetail = await response.json()
+        const detail = await response.json()
+        if (active()) this.stockDetail = detail
       } catch (localError) {
+        if (!active()) return
         try {
-          this.stockDetail = await this.loadRemoteDetail(s.code)
+          const detail = await loadRemoteDetail(s.code)
+          if (active()) this.stockDetail = detail
         } catch (remoteError) {
+          if (!active()) return
           this.detailError = `个股详情暂时不可用：${remoteError.message}。本地可启动 npm run quant:server 查看。`
         }
       } finally {
-        this.detailLoading = false
+        if (active()) this.detailLoading = false
       }
     },
   },
@@ -990,6 +930,10 @@ export default {
     <div v-if="demo" class="demo-banner">
       <b>DEMO</b><span>{{ error || '当前使用演示快照' }}</span
       ><button @click="load">重新连接</button>
+    </div>
+    <div v-else-if="error" class="demo-banner personal-error" role="status">
+      <span>{{ error }}</span
+      ><button @click="load">重试</button>
     </div>
     <div v-if="researchError" class="demo-banner personal-error">
       <b>提示</b><span>{{ researchError }}</span
@@ -1004,9 +948,13 @@ export default {
       <div class="as-of">
         <span :class="{ demo }"></span>
         <div>
-          <small>盘后评级</small><b>{{ time(data.updatedAt) }}</b>
+          <small
+            >{{ demo ? '演示快照' : snapshotSource }} · {{ data.asOfDate || '快照日期未知' }}</small
+          >
+          <b>生成于 {{ time(data.updatedAt) }}</b>
         </div>
         <em>{{ data.modelVersion }}</em>
+        <button v-if="!demo" type="button" @click="load">刷新快照</button>
       </div>
     </header>
 
@@ -1022,6 +970,7 @@ export default {
             name: `预警中心${unreadAlerts.length ? ` · ${unreadAlerts.length}` : ''}`,
           },
           { id: 'watchlist', name: '我的自选' },
+          { id: 'top5', name: '今日精选 Top 5' },
           { id: 'top30', name: '今日前30' },
           { id: 'candidates', name: '市场与候选' },
           { id: 'detail', name: '个股分析' },
@@ -1212,22 +1161,25 @@ export default {
       </section>
     </template>
 
-    <template v-else-if="tab === 'top30'">
+    <template v-else-if="tab === 'top30' || tab === 'top5'">
       <section class="section-head top-head">
         <div>
-          <span>BUFFETT × MUNGER / DAILY TOP 30</span>
-          <h2>长期价值研究名单</h2>
+          <h2>{{ tab === 'top5' ? '今日精选 Top 5' : '长期价值研究名单' }}</h2>
         </div>
         <p>质量优先 · 合理估值 · 正现金流 · 安全边际 · 不追逐短期涨幅</p>
       </section>
       <div class="experimental-note">
-        <b>当前快照排名</b
+        <b>盘后快照 · {{ data.asOfDate || '交易日未知' }}</b
         ><span
           >名单只来自盘后模型的正式排名（同一来源、同一口径），不再混合前端候选；同步完成后点击“刷新当前数据”更新。本名单用于缩小研究范围，不构成购买建议。</span
         ><button @click="load" :disabled="loading">刷新当前数据</button>
       </div>
-      <section v-if="dailyRecommendations.length" class="recommendation-grid">
-        <article v-for="item in dailyRecommendations" :key="item.code" class="recommendation-card">
+      <section v-if="displayedRecommendations.length" class="recommendation-grid">
+        <article
+          v-for="item in displayedRecommendations"
+          :key="item.code"
+          class="recommendation-card"
+        >
           <header>
             <i>#{{ item.rank }}</i>
             <div>
@@ -1237,6 +1189,22 @@ export default {
             <em>正式排名</em><strong :class="tone(item.score)">{{ item.score }}</strong>
           </header>
           <p>{{ item.explanation?.summary }}</p>
+          <div v-if="tab === 'top5'" class="rec-risk">
+            <b>技术指标</b>
+            <span>收盘价 {{ item.price ?? '—' }}</span>
+            <span v-for="period in [20, 60]" :key="period">
+              偏离 MA{{ period }}
+              {{
+                Number.isFinite(item.metrics?.[`ma${period}Ratio`])
+                  ? (item.metrics[`ma${period}Ratio`] * 100).toFixed(1) + '%'
+                  : '暂无'
+              }}
+            </span>
+            <span
+              >RSI(14) {{ item.metrics?.rsi14?.toFixed(1) ?? '暂无' }} · 相对近 20 日均量
+              {{ item.metrics?.volumeRatio20?.toFixed(2) ?? '暂无' }} 倍</span
+            >
+          </div>
           <ul>
             <li v-for="e in (item.explanation?.positiveEvidence || []).slice(0, 2)" :key="e">
               {{ e }}
@@ -1246,6 +1214,9 @@ export default {
             <b>主要反证</b
             ><span>{{ item.explanation?.negativeEvidence?.[0] || '等待更多反面证据' }}</span>
           </div>
+          <p v-if="tab === 'top5' && item.explanation?.invalidationConditions?.[0]">
+            复查条件 · {{ item.explanation.invalidationConditions[0] }}
+          </p>
           <footer>
             <span>置信 {{ item.confidence }}%</span
             ><span>建议仓位 {{ item.position?.[0] }}–{{ item.position?.[1] }}%</span
@@ -1257,9 +1228,7 @@ export default {
           </footer>
         </article>
       </section>
-      <div v-else class="empty-q">
-        当前没有可用股票快照。页面会自动尝试本地缓存、云端快照和内置观察样本，不要求先同步。
-      </div>
+      <div v-else class="empty-q">暂无正式盘后排名，请在同步完成后刷新。</div>
     </template>
 
     <template v-else-if="tab === 'candidates'">
@@ -2048,6 +2017,18 @@ export default {
       <section class="panel-q pipeline-panel">
         <span>PIPELINE STATUS</span>
         <h3>流水线与数据状态</h3>
+        <p
+          v-if="pipelineStatus?.latestAttempt?.status === 'failed'"
+          class="detail-state warning"
+          role="status"
+        >
+          最近一次同步在{{
+            { collect: '采集', build: '评分', publish: '发布' }[
+              pipelineStatus.latestAttempt.stage
+            ] || '未知'
+          }}阶段失败。
+          {{ time(pipelineStatus.latestAttempt.updatedAt) }}
+        </p>
         <div v-if="pipelineError" class="detail-state warning">
           {{ pipelineError }}（本地运行 npm run quant:server 后可查看）
         </div>
