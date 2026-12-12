@@ -9,6 +9,7 @@ export default {
       user: null,
       loading: true,
       mobileOpen: false,
+      clickedNav: null,
       nav: [
         { name: 'home', label: '首页', icon: '⌂' },
         { name: 'blog', label: '博客', icon: '✦' },
@@ -34,6 +35,14 @@ export default {
     },
     activeNav() {
       return this.$route.meta.nav || ''
+    },
+    signedInOnAuthPage() {
+      return Boolean(this.user && this.$route.name === 'auth')
+    },
+  },
+  watch: {
+    signedInOnAuthPage(signedIn) {
+      if (signedIn) void this.leaveAuthPage()
     },
   },
   mounted() {
@@ -69,6 +78,11 @@ export default {
       this.$router.push({ name })
       this.mobileOpen = false
     },
+    async navigateFromNav(name) {
+      await this.$router.push({ name })
+      if (this.activeNav === name) this.clickedNav = name
+      this.mobileOpen = false
+    },
     isOwner(user = this.user) {
       return isOwner(user)
     },
@@ -78,7 +92,20 @@ export default {
     },
     handleAuthSuccess(user) {
       this.user = user
-      this.$router.replace(safeRedirect(this.$route.query.redirect))
+      this.loading = false
+    },
+    async leaveAuthPage() {
+      const target = safeRedirect(this.$route.query.redirect)
+      try {
+        await this.$router.replace(
+          this.$router.resolve(target).name === 'auth' ? { name: 'home' } : target,
+        )
+      } catch (error) {
+        console.warn('登录后跳转失败', error)
+      }
+      if (this.user && this.$route.name === 'auth') {
+        await this.$router.replace({ name: 'home' })
+      }
     },
     openStock(symbol) {
       this.$router.push({ name: 'quant-stock', params: { symbol } })
@@ -106,8 +133,12 @@ export default {
             (item) => featureEnabled(item.name) && (!item.ownerOnly || isOwner()),
           )"
           :key="item.name"
-          :class="{ active: activeNav === item.name }"
-          @click="navigateTo(item.name)"
+          :class="{
+            active: activeNav === item.name,
+            'active-filled': activeNav === item.name && clickedNav === item.name,
+          }"
+          :aria-current="activeNav === item.name ? 'page' : undefined"
+          @click="navigateFromNav(item.name)"
         >
           <span>{{ item.icon }}</span
           >{{ item.label }}
@@ -157,10 +188,10 @@ export default {
 
 <style>
 :root {
-  --ink: #16201d;
+  --ink: #e5f4f0;
   --muted: #66736f;
-  --cream: #f5f2ea;
-  --paper: #fffdf8;
+  --cream: #071215;
+  --paper: #101f24;
   --green: #174f42;
   --lime: #c8f560;
   --line: #dcded5;
@@ -194,7 +225,7 @@ button {
   position: fixed;
   inset: 0 0 auto;
   z-index: 100;
-  background: rgba(245, 242, 234, 0.92);
+  background: #0a171af2;
   border-bottom: 1px solid var(--line);
   backdrop-filter: blur(18px);
 }
@@ -268,7 +299,7 @@ button {
   align-items: center;
   gap: 8px;
   border: 1px solid #d5ddd3;
-  background: #fffdf9;
+  background: var(--paper);
   border-radius: 999px;
   padding: 4px 11px 4px 4px;
   cursor: pointer;

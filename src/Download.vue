@@ -35,9 +35,9 @@ export default {
 
 <style scoped>
 .download-container {
-  width: 100vw;
-  height: 100vh;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  width: 100%;
+  min-height: calc(100svh - 74px);
+  background: radial-gradient(ellipse at center, #18453c88, transparent 65%);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -59,7 +59,7 @@ export default {
 .qrcode-image {
   width: 300px;
   height: 300px;
-  border: 2px solid #ddd;
+  border: 2px solid var(--line);
   border-radius: 10px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
   transition: transform 0.3s ease;

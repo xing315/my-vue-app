@@ -6,6 +6,9 @@ import LegacyImport from './components/LegacyImport.vue'
 import PaperPortfolio from './components/PaperPortfolio.vue'
 import BacktestSimulator from './components/BacktestSimulator.vue'
 import TradeJournal from './components/TradeJournal.vue'
+import TradePlans from './components/TradePlans.vue'
+import { readPersonal } from './services/personalCache.js'
+import { reviewReasons, shanghaiToday } from './services/tradePlans.js'
 import PortfolioRisk from './components/PortfolioRisk.vue'
 import AlertCenter from './components/AlertCenter.vue'
 import StockResearchWorkspace from './components/StockResearchWorkspace.vue'
@@ -277,6 +280,7 @@ export default {
     PaperPortfolio,
     BacktestSimulator,
     TradeJournal,
+    TradePlans,
     PortfolioRisk,
     AlertCenter,
     StockResearchWorkspace,
@@ -307,6 +311,8 @@ export default {
     lookupContext: '',
     lookupIndex: 0,
     tab: 'top5',
+    planSeed: null,
+    localPlans: [],
     error: '',
     snapshotSource: '',
     demo: false,
@@ -389,13 +395,24 @@ export default {
         })
         .slice(0, 30)
     },
+    duePlans() {
+      const stocks = new Map(this.stocks.map((stock) => [stock.code, stock]))
+      const date = this.demo ? undefined : this.data?.asOfDate
+      const today = shanghaiToday()
+      return this.localPlans
+        .map((plan) => {
+          const stock = this.demo ? undefined : stocks.get(plan.code)
+          return { plan, stock, reasons: reviewReasons(plan, stock, date, today) }
+        })
+        .filter((item) => item.reasons.length)
+    },
     displayedRecommendations() {
       if (this.demo) return []
       return this.tab === 'top5' ? this.dailyRecommendations.slice(0, 5) : this.dailyRecommendations
     },
     quantity() {
       const s = this.selectedStock
-      if (!s || !this.budget || !s.position[1]) return 0
+      if (!s || !this.budget || !s.position?.[1] || !(s.price > 0)) return 0
       const ratio = (s.position[0] + s.position[1]) / 2 / 100
       return Math.floor((this.budget * ratio) / s.price / 100) * 100
     },
@@ -553,6 +570,7 @@ export default {
     },
   },
   async mounted() {
+    this.loadLocalPlans()
     await this.load()
     if (this._disposed) return
     await this.loadPersonal()
@@ -568,6 +586,8 @@ export default {
   },
   watch: {
     user() {
+      this.planSeed = null
+      this.loadLocalPlans()
       this.form = { code: '', name: '', cost: '', shares: '' }
       this.brief = ''
       this.loadPersonal()
@@ -578,6 +598,17 @@ export default {
     },
   },
   methods: {
+    loadLocalPlans() {
+      try {
+        this.localPlans = readPersonal('trade-plans', this.user)
+      } catch {
+        this.localPlans = []
+      }
+    },
+    planStock(stock) {
+      this.planSeed = { code: stock.code }
+      this.openTab('plans')
+    },
     openRouteStock(symbol) {
       const stock = this.stocks.find((s) => s.code === symbol)
       if (stock) this.select(stock)
@@ -961,6 +992,7 @@ export default {
     <nav class="q-tabs">
       <button
         v-for="t in [
+          { id: 'top5', name: '今日精选 Top 5' },
           {
             id: 'cockpit',
             name: `投研驾驶舱${unreadAlerts.length ? ` · ${unreadAlerts.length}` : ''}`,
@@ -970,7 +1002,7 @@ export default {
             name: `预警中心${unreadAlerts.length ? ` · ${unreadAlerts.length}` : ''}`,
           },
           { id: 'watchlist', name: '我的自选' },
-          { id: 'top5', name: '今日精选 Top 5' },
+          { id: 'plans', name: '交易计划' },
           { id: 'top30', name: '今日前30' },
           { id: 'candidates', name: '市场与候选' },
           { id: 'detail', name: '个股分析' },
@@ -987,7 +1019,16 @@ export default {
       </button>
     </nav>
 
-    <template v-if="tab === 'cockpit'">
+    <TradePlans
+      v-if="tab === 'plans'"
+      :user="user"
+      :stocks="demo ? [] : stocks"
+      :snapshot-date="demo ? undefined : data.asOfDate"
+      :seed="planSeed"
+      @select="select"
+      @changed="loadLocalPlans"
+    />
+    <template v-else-if="tab === 'cockpit'">
       <section class="cockpit-hero">
         <div>
           <span>PERSONAL RESEARCH COCKPIT</span>
@@ -1162,6 +1203,18 @@ export default {
     </template>
 
     <template v-else-if="tab === 'top30' || tab === 'top5'">
+      <section v-if="tab === 'top5'" class="panel-q">
+        <h2>
+          今日待复查 <small>{{ duePlans.length }} 项</small>
+        </h2>
+        <p v-if="!duePlans.length">当前没有触发复查条件的计划。</p>
+        <ul v-else>
+          <li v-for="{ plan, stock, reasons } in duePlans.slice(0, 5)" :key="plan.id">
+            {{ stock?.name || plan.code }} · {{ reasons.join(' · ') }}
+          </li>
+        </ul>
+        <button class="hero-action" type="button" @click="openTab('plans')">查看交易计划</button>
+      </section>
       <section class="section-head top-head">
         <div>
           <h2>{{ tab === 'top5' ? '今日精选 Top 5' : '长期价值研究名单' }}</h2>
@@ -1225,6 +1278,7 @@ export default {
             ><button @click="select(stocks.find((s) => s.code === item.code) || item)">
               完整分析 →
             </button>
+            <button type="button" @click="planStock(item)">建交易计划</button>
           </footer>
         </article>
       </section>
@@ -1455,6 +1509,9 @@ export default {
         <div>
           <span>{{ selectedStock.code }} · {{ selectedStock.industry }}</span>
           <h2>{{ selectedStock.name }}</h2>
+          <button class="hero-action" type="button" @click="planStock(selectedStock)">
+            建交易计划
+          </button>
           <p>{{ rating(selectedStock.score) }} · 置信度 {{ selectedStock.confidence }}%</p>
           <button class="hero-action" @click="toggleWatch(selectedStock)">
             {{ isWatched(selectedStock.code) ? '★ 已加入自选' : '☆ 加入自选' }}</button

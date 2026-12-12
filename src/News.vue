@@ -468,14 +468,14 @@ export default {
   width: 158px;
   height: 158px;
   border-radius: 50%;
-  border: 12px solid #dce8c4;
+  border: 12px solid var(--line);
   display: grid;
   place-content: center;
   text-align: center;
   flex: none;
 }
 .market.unavailable {
-  border-color: #ddd;
+  border-color: var(--line);
 }
 .market strong {
   font: 38px Georgia;
@@ -526,7 +526,7 @@ export default {
 .data-status button {
   margin-left: auto;
   border: 1px solid var(--line);
-  background: white;
+  background: var(--paper);
   border-radius: 8px;
   padding: 8px 11px;
   font-size: 10px;
@@ -534,8 +534,9 @@ export default {
 }
 .ticker {
   margin: 28px 0 18px;
-  background: var(--ink);
-  color: white;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
   padding: 16px 20px;
   border-radius: 12px;
   display: flex;
@@ -644,7 +645,7 @@ export default {
   color: #e4a72e !important;
 }
 aside {
-  background: #dfe9c8;
+  background: var(--paper);
   border-radius: 18px;
   padding: 28px;
   height: max-content;
@@ -654,7 +655,7 @@ aside h3 {
   margin: 10px 0;
 }
 aside p {
-  color: #59645f;
+  color: var(--muted);
   line-height: 1.7;
   font-size: 11px;
 }
@@ -672,7 +673,7 @@ aside hr {
   color: var(--muted);
 }
 .news-state.error {
-  color: #7a4237;
+  color: #ffa49a;
 }
 .news-state button {
   border: 0;
@@ -689,7 +690,7 @@ aside hr {
 }
 .related button {
   border: 0;
-  background: #e2edd6;
+  background: var(--paper);
   color: var(--green);
   border-radius: 999px;
   padding: 6px 9px;
@@ -702,8 +703,9 @@ aside hr {
 }
 .ai-studio {
   margin: 24px 0;
-  background: var(--ink);
-  color: white;
+  background: linear-gradient(145deg, #162e32, #0c191f);
+  color: var(--ink);
+  border: 1px solid var(--line);
   border-radius: 24px;
   padding: 30px;
 }
@@ -790,7 +792,7 @@ aside hr {
 }
 .message.user p {
   display: inline-block;
-  background: #dfe9c8;
+  background: var(--paper);
   color: var(--ink);
   text-align: left;
 }
@@ -811,7 +813,7 @@ aside hr {
   display: flex;
   align-items: center;
   margin-top: 22px;
-  background: #f7f4ed;
+  background: var(--paper);
   border-radius: 16px;
   padding: 8px;
 }

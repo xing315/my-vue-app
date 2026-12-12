@@ -62,9 +62,9 @@ export default {
 .legacy-import {
   margin: 14px 0;
   padding: 16px;
-  border: 1px solid #d4dcca;
+  border: 1px solid var(--line);
   border-radius: 12px;
-  background: #fffdf5;
+  background: var(--paper);
   font-size: 13px;
 }
 label {

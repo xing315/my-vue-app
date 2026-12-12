@@ -1,0 +1,111 @@
+/* Shared palette for the site's Vue routes. */
+body {
+  color-scheme: dark;
+  background: #071215;
+}
+
+#app .app-shell {
+  --ink: #e5f4f0;
+  --muted: #a5bebc;
+  --cream: #071215;
+  --paper: #101f24;
+  --green: #157858;
+  --lime: #bcfa79;
+  --line: #2d464e;
+  --signal: #87efd3;
+  min-height: 100svh;
+  color: var(--ink);
+  background:
+    radial-gradient(ellipse at 16% 0%, #1641317a, transparent 48rem),
+    radial-gradient(ellipse at 90% 12%, #16405860, transparent 46rem),
+    linear-gradient(#9edbd709 1px, transparent 1px),
+    linear-gradient(90deg, #9edbd709 1px, transparent 1px), var(--cream);
+  background-size:
+    auto,
+    auto,
+    40px 40px,
+    40px 40px,
+    auto;
+}
+
+.app-shell a,
+.app-shell .eyebrow {
+  color: var(--signal);
+}
+
+.app-shell :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 3px;
+}
+
+.app-shell :is(input, textarea, select) {
+  accent-color: var(--signal);
+}
+
+.app-shell .topbar nav button.active,
+.app-shell .topbar nav button:hover {
+  background: transparent;
+  color: var(--signal);
+}
+
+.app-shell .topbar nav button.active-filled {
+  background: linear-gradient(135deg, #174f42, #237460);
+  color: #fff;
+  box-shadow: 0 7px 18px #174f4230;
+  font-weight: 700;
+}
+
+.app-shell :is(.account-chip, .pill) {
+  background: var(--paper);
+  border-color: var(--line);
+}
+
+.app-shell .account-chip b {
+  color: var(--ink);
+}
+.app-shell .pill.active {
+  background: var(--green);
+  color: white;
+}
+
+.app-shell
+  :is(
+    .q-tabs,
+    .as-of,
+    .hero-card,
+    .panel-q,
+    .recommendation-card,
+    .members-card,
+    .form-section,
+    .transactions-section,
+    .telemetry-page .panel,
+    .reader-modal,
+    .editor-modal
+  ) {
+  box-shadow:
+    inset 0 1px #9ceee816,
+    0 18px 48px #02090c45;
+}
+
+.app-shell .q-hero h1 {
+  color: var(--ink);
+}
+.app-shell .home .hero h1 i {
+  color: var(--signal);
+}
+.app-shell .q-tabs {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.app-shell .q-tabs button {
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell *,
+  .app-shell *::before,
+  .app-shell *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

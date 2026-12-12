@@ -282,7 +282,7 @@ export default {
 .journal-head span {
   font: 800 10px monospace;
   letter-spacing: 1.6px;
-  color: #19705b;
+  color: #86dbc5;
 }
 .journal-head h2 {
   font:
@@ -296,8 +296,8 @@ export default {
   font-size: 12px;
 }
 .journal-head > b {
-  background: #fff3d9;
-  color: #76591f;
+  background: var(--paper);
+  color: #ffa49a;
   padding: 9px 12px;
   border-radius: 999px;
   font-size: 10px;
@@ -325,10 +325,10 @@ export default {
   margin: 10px 0 4px;
 }
 .up {
-  color: #d44e43;
+  color: #ffa49a;
 }
 .down {
-  color: #168260;
+  color: #86dbc5;
 }
 .journal-form {
   display: grid;
@@ -351,7 +351,7 @@ export default {
   width: 100%;
   border: 0;
   border-radius: 10px;
-  background: white;
+  background: var(--paper);
   padding: 11px;
   outline: none;
 }
@@ -371,7 +371,7 @@ export default {
   top: 64px;
   left: 0;
   right: 0;
-  background: white;
+  background: var(--paper);
   border-radius: 10px;
   box-shadow: 0 16px 38px #102f2740;
   overflow: hidden;
@@ -382,7 +382,7 @@ export default {
   width: 100%;
   border: 0;
   border-top: 1px solid #eee;
-  background: white;
+  background: var(--paper);
   padding: 10px;
   text-align: left;
 }
@@ -399,8 +399,8 @@ export default {
   font-weight: 800;
 }
 .journal-error {
-  background: #ffe9e4;
-  color: #963c32;
+  background: var(--paper);
+  color: #ffa49a;
   padding: 11px 14px;
   border-radius: 10px;
 }
@@ -415,7 +415,7 @@ export default {
 .journal-tools input,
 .journal-tools select {
   border: 1px solid var(--line);
-  background: white;
+  background: var(--paper);
   border-radius: 10px;
   padding: 11px;
 }
@@ -448,12 +448,12 @@ export default {
   font-size: 10px;
 }
 .journal-list i.buy {
-  background: #f4d9d5;
-  color: #94382f;
+  background: #392822;
+  color: #ffa49a;
 }
 .journal-list i.sell {
-  background: #dceee8;
-  color: #17654f;
+  background: var(--paper);
+  color: #86dbc5;
 }
 .journal-list h3 {
   margin: 0;
@@ -468,10 +468,10 @@ export default {
   font-size: 10px;
   line-height: 1.65;
   margin: 6px 0 0;
-  color: #52645e;
+  color: #86dbc5;
 }
 .journal-list blockquote {
-  background: #f1f4ec;
+  background: var(--paper);
   padding: 8px;
   border-radius: 8px;
 }
@@ -488,7 +488,7 @@ export default {
 .journal-list article > button {
   border: 0;
   background: none;
-  color: #a34339;
+  color: #ffa49a;
   font-size: 9px;
 }
 .journal-empty {

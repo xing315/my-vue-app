@@ -299,23 +299,23 @@ export default {
 
 h1 {
   text-align: center;
-  color: #333;
+  color: var(--muted);
   margin-bottom: 30px;
   font-size: 2.5rem;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #155745, #123344);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
 }
 
 h2 {
-  color: #555;
+  color: var(--muted);
   margin-bottom: 20px;
   font-size: 1.5rem;
 }
 
 .form-section {
-  background: white;
+  background: var(--paper);
   border-radius: 10px;
   padding: 30px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
@@ -346,13 +346,13 @@ h2 {
 
 label {
   font-weight: 500;
-  color: #666;
+  color: var(--muted);
   font-size: 14px;
 }
 
 input, select {
   padding: 12px;
-  border: 1px solid #ddd;
+  border: 1px solid var(--line);
   border-radius: 6px;
   font-size: 16px;
   transition: border-color 0.3s ease;
@@ -365,7 +365,7 @@ input:focus, select:focus {
 }
 
 .btn-add {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #157858, #1e5968);
   color: white;
   border: none;
   padding: 12px 24px;
@@ -390,7 +390,7 @@ input:focus, select:focus {
 }
 
 .stats-section {
-  background: white;
+  background: var(--paper);
   border-radius: 10px;
   padding: 30px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
@@ -405,7 +405,7 @@ input:focus, select:focus {
 }
 
 .stat-card {
-  background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+  background: linear-gradient(135deg, var(--paper) 0%, var(--paper) 100%);
   padding: 20px;
   border-radius: 10px;
   text-align: center;
@@ -418,7 +418,7 @@ input:focus, select:focus {
 }
 
 .stat-card h3 {
-  color: #555;
+  color: var(--muted);
   margin-bottom: 10px;
   font-size: 14px;
   text-transform: uppercase;
@@ -428,7 +428,7 @@ input:focus, select:focus {
 .stat-value {
   font-size: 24px;
   font-weight: bold;
-  color: #333;
+  color: var(--muted);
 }
 
 .category-stats {
@@ -446,27 +446,27 @@ input:focus, select:focus {
   justify-content: space-between;
   align-items: center;
   padding: 10px 15px;
-  background: #f8f9fa;
+  background: var(--paper);
   border-radius: 6px;
   transition: background 0.3s ease;
 }
 
 .category-item:hover {
-  background: #e9ecef;
+  background: var(--paper);
 }
 
 .category-name {
   font-weight: 500;
-  color: #555;
+  color: var(--muted);
 }
 
 .category-amount {
   font-weight: bold;
-  color: #333;
+  color: var(--muted);
 }
 
 .transactions-section {
-  background: white;
+  background: var(--paper);
   border-radius: 10px;
   padding: 30px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
@@ -517,7 +517,7 @@ input:focus, select:focus {
 }
 
 .transaction-item:hover {
-  background: #f8f9fa;
+  background: var(--paper);
 }
 
 .transaction-info {
@@ -528,17 +528,17 @@ input:focus, select:focus {
 }
 
 .transaction-date {
-  color: #666;
+  color: var(--muted);
   font-size: 14px;
 }
 
 .transaction-person {
   font-weight: 500;
-  color: #333;
+  color: var(--muted);
 }
 
 .transaction-category {
-  color: #666;
+  color: var(--muted);
   font-size: 14px;
 }
 
@@ -549,7 +549,7 @@ input:focus, select:focus {
 
 .transaction-amount {
   font-weight: bold;
-  color: #333;
+  color: var(--muted);
   margin: 0 20px;
   min-width: 80px;
   text-align: right;

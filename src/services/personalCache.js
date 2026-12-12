@@ -20,7 +20,7 @@ export function readPersonal(kind, user) {
   const key = cacheKey(kind, user)
   let rows = read(key)
   const marker = `${key}:legacy-migrated`
-  if (user?.id && !localStorage.getItem(marker)) {
+  if (LEGACY[kind] && user?.id && !localStorage.getItem(marker)) {
     const owned = read(LEGACY[kind]).filter((row) => row.user_id === user.id)
     const keys = new Set(rows.map((row) => identity(kind, row)))
     rows = [

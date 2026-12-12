@@ -57,7 +57,10 @@ export default {
           throw new Error('未能建立登录会话，请重试。')
         }
       } catch (error) {
-        this.error = error.message || '操作失败，请重试'
+        this.error =
+          error.status >= 500 || /failed to fetch|networkerror|load failed/i.test(error.message || '')
+            ? '暂时无法连接认证服务，请稍后重试。'
+            : error.message || '操作失败，请重试'
       } finally {
         this.loading = false
       }
@@ -84,7 +87,7 @@ export default {
       <h1>{{ isLogin ? '登录' : '注册' }}</h1>
       <p v-if="notice" role="status">{{ notice }}</p>
       
-      <div v-if="error" class="error-message">
+      <div v-if="error" class="error-message" role="alert">
         {{ error }}
       </div>
       
@@ -156,7 +159,7 @@ export default {
 }
 
 .auth-card {
-  background: rgba(255, 255, 255, 0.95);
+  background: #101f24;
   border-radius: 15px;
   padding: 40px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
@@ -253,5 +256,59 @@ export default {
 
 .btn-link:hover {
   color: #764ba2;
+}
+</style>
+
+<style scoped>
+.auth-container {
+  width: 100%;
+  height: auto;
+  min-height: calc(100svh - 74px);
+  padding: clamp(24px, 6vw, 76px) 18px;
+  background:
+    radial-gradient(ellipse at 50% 0%, #174c3f 0%, transparent 65%),
+    linear-gradient(#86f5c610 1px, transparent 1px),
+    linear-gradient(90deg, #86f5c610 1px, transparent 1px),
+    #081715;
+  background-size: auto, 36px 36px, 36px 36px, auto;
+  color: #edf9f3;
+}
+.auth-card {
+  max-width: 460px;
+  padding: clamp(22px, 6vw, 42px);
+  border: 1px solid #83ffbf42;
+  border-radius: 22px;
+  background: linear-gradient(145deg, #122b26f5, #0b1919fa);
+  box-shadow: 0 24px 72px #020c0ab0, inset 0 1px #b9ffce30;
+}
+.auth-card h1 { color: #edf9f3; letter-spacing: .08em; }
+.form-group label, .toggle-mode { color: #a8c6ba; }
+.form-group input {
+  color: #edf9f3;
+  background: #071613;
+  border: 1px solid #32564a;
+  min-height: 48px;
+}
+.form-group input::placeholder { color: #829d93; }
+.form-group input:focus {
+  border-color: #8decc2;
+  box-shadow: 0 0 0 3px #8decc225;
+}
+.btn-primary {
+  background: linear-gradient(110deg, #c8f560, #7fe7c2);
+  color: #0b261f;
+  min-height: 48px;
+}
+.btn-primary:hover:not(:disabled) { box-shadow: 0 7px 24px #91e7ab48; }
+.btn-link, .btn-link:hover { color: #b8f691; }
+.btn-link:focus-visible, .btn-primary:focus-visible { outline: 2px solid #eaffd2; outline-offset: 4px; }
+.error-message {
+  background: #472726;
+  border: 1px solid #a15d54;
+  color: #ffe2de;
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn-primary, .form-group input { transition: none; }
+  .btn-primary:hover:not(:disabled) { transform: none; }
 }
 </style>
